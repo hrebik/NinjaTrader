@@ -1,0 +1,182 @@
+//@version=6
+// TOM Grail Tester — Pine port of the "Reversal Grail" signal from ADITRADYTOMETHOD (TO Method v4, NinjaTrader)
+// Same rules as the NinjaScript indicator + TOMGrailTester strategy:
+//  * signal on bar close, entry at next bar open, one position at a time, no reversals
+//  * stop = signal-bar low - StopBuffer*ATR (buy) / high + StopBuffer*ATR (sell), risk >= MinRisk*ATR
+//  * target = TargetR x real risk measured from the fill (first bar uses the signal close)
+//  * ATR = Wilder 14 seeded with SMA (ta.rma), EMA seeded with the first close, z-score uses population stdev
+strategy("TOM Grail Tester", overlay = true, pyramiding = 0, process_orders_on_close = false,
+     initial_capital = 100000, default_qty_type = strategy.fixed, default_qty_value = 1,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.0, slippage = 0,
+     max_bars_back = 500)
+
+// ---- test
+targetR     = input.float(1.0, "Target (R multiple)", minval = 0.25, step = 0.25, group = "Test")
+minScore    = input.int(3, "Minimum Grail score (1-4)", minval = 1, maxval = 4, group = "Test")
+tradeLongs  = input.bool(true, "Trade longs", group = "Test")
+tradeShorts = input.bool(true, "Trade shorts", group = "Test")
+exitSession = input.bool(true, "Exit at session close", group = "Test")
+useTime     = input.bool(false, "Only enter inside session window", group = "Test")
+entrySess   = input.session("0930-1555", "Entry window (exchange time)", group = "Test")
+// ---- signal (defaults = indicator defaults)
+lookback    = input.int(20, "Extreme lookback (bars)", minval = 2, group = "Grail")
+persistN    = input.int(6, "Persistence count (TD-style)", group = "Grail")
+cooldown    = input.int(5, "Cooldown (bars between same-side signals)", group = "Grail")
+useVol      = input.bool(true, "Use volume (quiet point, climax veto)", group = "Grail")
+quietVol    = input.float(1.0, "Quiet volume threshold (x avg)", group = "Grail")
+climaxVol   = input.float(2.5, "Climax volume veto (x avg)", group = "Grail")
+emaLen      = input.int(200, "Trend EMA length", group = "Grail")
+bandVeto    = input.float(3.0, "Band blow-through veto (std devs)", group = "Grail")
+wideVeto    = input.float(1.6, "Wide-range bar veto (x ATR)", group = "Grail")
+stopBuf     = input.float(0.1, "Stop buffer (x ATR)", group = "Grail")
+minRisk     = input.float(0.3, "Minimum risk (x ATR)", group = "Grail")
+
+const int BB_LEN = 20
+const int DIV_FAR = 30
+const int DIV_NEAR = 6
+const int VOL_LEN = 20
+
+atr = ta.rma(ta.tr(true), 14)
+var float emaG = na
+emaG := na(emaG) ? close : emaG + (2.0 / (emaLen + 1.0)) * (close - emaG)
+
+var int tdBull = 0
+var int tdBear = 0
+tdBull := bar_index >= 4 and close < close[4] ? tdBull + 1 : 0
+tdBear := bar_index >= 4 and close > close[4] ? tdBear + 1 : 0
+
+basis = ta.sma(close, BB_LEN)
+sd    = ta.stdev(close, BB_LEN, true)
+z     = sd > 0 ? (close - basis) / sd : na
+avgV  = ta.sma(volume, VOL_LEN)
+rv    = avgV > 0 ? volume / avgV : na
+
+tdMaxBull = ta.highest(tdBull, 5)
+tdMaxBear = ta.highest(tdBear, 5)
+
+warm = math.max(math.max(lookback, DIV_FAR), math.max(BB_LEN + 2, 14))
+
+int buyScore = 0
+int sellScore = 0
+bool buySig = false
+bool sellSig = false
+var int lastBuy = -1000000
+var int lastSell = -1000000
+
+if bar_index >= warm and not na(atr) and atr > 0
+    rangeATR = (high - low) / atr
+    bool vetoLowZ = false
+    bool vetoHighZ = false
+    bool vetoVol = false
+    for a = 0 to 2
+        if not na(z[a])
+            if z[a] < -bandVeto
+                vetoLowZ := true
+            if z[a] > bandVeto
+                vetoHighZ := true
+        if useVol and not na(rv[a]) and rv[a] > climaxVol
+            vetoVol := true
+    commonVeto = rangeATR > wideVeto or vetoVol
+
+    // ---- bullish
+    bool atLow = true
+    for j = 1 to lookback - 1
+        if low[j] < low
+            atLow := false
+            break
+    if atLow and not commonVeto and not vetoLowZ
+        int s = 0
+        if tdMaxBull >= persistN
+            s += 1
+        int r = 0
+        for a = 2 to 0
+            if low[a] < low[r]
+                r := a
+        int pv = DIV_FAR
+        for a = DIV_FAR to DIV_NEAR
+            if low[a] < low[pv]
+                pv := a
+        if low[r] < low[pv] and not na(z[r]) and not na(z[pv]) and z[r] > z[pv]
+            s += 1
+        if useVol and not na(rv[r]) and rv[r] < quietVol
+            s += 1
+        if close > emaG
+            s += 1
+        buyScore := s
+        if s >= minScore and bar_index - lastBuy > cooldown
+            lastBuy := bar_index
+            buySig := true
+
+    // ---- bearish (mirror)
+    bool atHigh = true
+    for j = 1 to lookback - 1
+        if high[j] > high
+            atHigh := false
+            break
+    if atHigh and not commonVeto and not vetoHighZ
+        int s = 0
+        if tdMaxBear >= persistN
+            s += 1
+        int r = 0
+        for a = 2 to 0
+            if high[a] > high[r]
+                r := a
+        int pv = DIV_FAR
+        for a = DIV_FAR to DIV_NEAR
+            if high[a] > high[pv]
+                pv := a
+        if high[r] > high[pv] and not na(z[r]) and not na(z[pv]) and z[r] < z[pv]
+            s += 1
+        if useVol and not na(rv[r]) and rv[r] < quietVol
+            s += 1
+        if close < emaG
+            s += 1
+        sellScore := s
+        if s >= minScore and bar_index - lastSell > cooldown
+            lastSell := bar_index
+            sellSig := true
+
+// The indicator's GrailSignal keeps the buy when both sides fire on one bar.
+int sig = buySig ? 1 : sellSig ? -1 : 0
+
+// ---- execution
+var float tStop = na
+var float tRef = na
+inWindow = not useTime or not na(time(timeframe.period, entrySess))
+
+if strategy.position_size == 0 and sig != 0 and inWindow and not (exitSession and session.islastbar)
+    if sig > 0 and tradeLongs
+        risk = math.max(close - (low - stopBuf * atr), minRisk * atr)
+        tStop := close - risk
+        tRef := close
+        strategy.entry("TOM L", strategy.long)
+        strategy.exit("TOM L x", "TOM L", stop = tStop, limit = close + targetR * risk)
+    else if sig < 0 and tradeShorts
+        risk = math.max((high + stopBuf * atr) - close, minRisk * atr)
+        tStop := close + risk
+        tRef := close
+        strategy.entry("TOM S", strategy.short)
+        strategy.exit("TOM S x", "TOM S", stop = tStop, limit = close - targetR * risk)
+
+// re-anchor the target to the actual fill (true TargetR : 1)
+if strategy.position_size > 0
+    fill = strategy.position_avg_price
+    rk = fill - tStop
+    if rk > 0
+        strategy.exit("TOM L x", "TOM L", stop = tStop, limit = fill + targetR * rk)
+    else
+        strategy.close("TOM L", comment = "Gap stop")
+if strategy.position_size < 0
+    fill = strategy.position_avg_price
+    rk = tStop - fill
+    if rk > 0
+        strategy.exit("TOM S x", "TOM S", stop = tStop, limit = fill - targetR * rk)
+    else
+        strategy.close("TOM S", comment = "Gap stop")
+
+if exitSession and session.islastbar and strategy.position_size != 0
+    strategy.close_all(comment = "Session close")
+
+plotshape(sig > 0, "Grail BUY", shape.triangleup, location.belowbar, color.new(color.aqua, 0), size = size.tiny)
+plotshape(sig < 0, "Grail SELL", shape.triangledown, location.abovebar, color.new(color.fuchsia, 0), size = size.tiny)
+plot(strategy.position_size != 0 ? tStop : na, "Stop", color.new(color.red, 30), style = plot.style_linebr)

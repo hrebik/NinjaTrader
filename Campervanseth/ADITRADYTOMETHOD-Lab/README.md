@@ -121,15 +121,39 @@ Samostatný NT8 indikátor (nepotřebuje Nemesis ani BookDepthIQ) se stejnými d
 
 Časy jsou v časovém pásmu NinjaTraderu. U řádků strategie je `net_usd` = P&L − commission, `r` = P&L / riziko ve $.
 
-## 5. Stav a známé problémy (12. 12. 2026)
+## 5. Testování přes TradingView (Pine port + TradingView MCP)
+
+`pine/TOM_Grail_Tester.pine`: Pine v6 strategie se stejnými pravidly jako NinjaScript (Wilder ATR 14 přes `ta.rma`, EMA se seedem
+z prvního close, z-skóre s populační směrodatnou odchylkou, stejné veto, skóre P/D/Q/T, cooldown, vstup na open další svíčky,
+stop podle indikátoru, target = TargetR × riziko od fillu, exit na konci session). Vstupy: `Target (R multiple)`, `Minimum Grail score`, long/short, okno vstupů.
+
+**Doporučená cesta: oficiální TradingView MCP** `https://mcp.tradingview.com/mcp` (OAuth s TradingView účtem, plán Essential a vyšší).
+Od 16. 11. 2026 má Pine nástroje: `validate_pine_script`, `run_pine_backtest` (report strategie vč. Deep Backtestingu za období),
+`create_pine_script` / `update_pine_script` aj. Denní limity volání: Essential 10, Plus 20, Premium 50, Ultimate 500 (s AI předplatným 500).
+Celý test (validace + 3 instrumenty × 2 R:R) je zhruba 8–10 volání.
+
+* Claude (claude.ai): Nastavení → Konektory → Přidat vlastní konektor → URL `https://mcp.tradingview.com/mcp` → autorizovat.
+* Claude Code: `claude mcp add --transport http mcp-tradingview https://mcp.tradingview.com/mcp`, pak `/mcp` a autorizace.
+
+Testovací matice: `CME_MINI:NQ1!`, `CME_MINI:ES1!`, `CME_MINI:RTY1!` × `Target (R multiple)` 1 a 2, timeframe 1m (případně 5m), MinScore 3.
+
+Komunitní alternativy (ovládají TradingView Desktop přes CDP, ukazují i equity a seznam obchodů): `iliaal/tradingview-mcp`,
+`Mochamad-Rizky/tradingview-mcp` (tradingview-desktop-mcp), `tedorigawa001/TradingView-MCP` (`run_backtest_matrix`). Původní
+`tradesdontlie/tradingview-mcp` už na GitHubu dostupný není.
+
+Pozor na souběh: na Omenu pracuje agent (Codex) v TradingView na layoutu „QGS Backtest NQ“ přes stejný účet. Desktop bridge
+by s ním soupeřil o stejné okno/layout. Oficiální MCP běží na serveru TradingView a layout nemění.
+
+## 6. Stav a známé problémy (13. 12. 2026)
 
 * Na Omenu: soubory nainstalované, **NT zatím nezkompiloval** a backtesty **zatím neproběhly**.
-* **Disk C: na Omenu je téměř plný (~100 MiB volno)**. NT si nebude mít kam stáhnout historická data. Nejdřív uvolnit místo.
+* Disk C: na Omenu uvolněn (179 GB volno, 12. 12. 23:36). NinjaTrader na Omenu běží, Nemesis (L2AzimuthModules) je nainstalovaný.
+* Kompilace v NT (F5) restartuje NinjaScript a zastaví běžící strategie. Proto se nespouštěla, dokud na Omenu běží Nemesis / práce agenta.
 * Na Omenu souběžně běží jiná agentní práce (Codex / QuantGeeks) v terminálu. GUI kroky (NT kompilace, Strategy Analyzer) dělat, když stroj není vytížený.
 * Kód nebyl zkompilovaný v NT. Pokud F5 ukáže chyby, nejpravděpodobnější místa jsou názvy vlastností `Trade` (`MaeTicks`, `MfeTicks`, `ProfitTicks`) a SharpDX v `TOMJournal.OnRender`.
 * Druhé PC (`desktop-s10go5p`) má v NT8 omylem nainstalované stejné 3 soubory (první pokus, než se ukázalo, že to není Omen). Jsou neškodné. Na tom PC jsou navíc
   `Indicators\nemesis.cs` a `AddOns\@@nemesisfootprint.cs` dva identické soubory, takže hrozí duplicitní třídy při kompilaci.
 
-## 6. Výsledky
+## 7. Výsledky
 
 _Doplní se po bězích: tabulka NQ / ES / RTY × RR 1:1 / 1:2: počet obchodů, win rate, PF, net, max DD, expectancy v R._
