@@ -54,7 +54,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				StartBehavior = StartBehavior.WaitUntilFlat;
 				TimeInForce = TimeInForce.Gtc;
 				TraceOrders = false;
-				RealtimeErrorHandling = RealtimeErrorHandling.StopCancelClose;
+				RealtimeErrorHandling = RealtimeErrorHandling.IgnoreAllErrors;   // rejects handled in OnOrderUpdate (flatten, keep running)
 				StopTargetHandling = StopTargetHandling.PerEntryExecution;
 				BarsRequiredToTrade = 40;
 				IsInstantiatedOnEachOptimizationIteration = true;
@@ -94,7 +94,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			else if (State == State.Realtime)
 			{
 				// Anything still open from the historical pass is not a real-time trade: start clean.
-				jOpenQty = 0; jExitQty = 0; jEntryOrderId = "";
+				jOpenQty = 0; jExitQty = 0; jEntryOrderId = ""; lastFlatBar = -1;
 				Diag("realtime");
 			}
 			else if (State == State.Terminated)
@@ -194,6 +194,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 				return;
 			}
 			if (sig == 0 || !InWindow()) return;
+			// No re-entry on the bar we went flat, nor while old stop/target orders are still being cancelled:
+			// at high playback speed this collided with the previous OCO group ("OCO ID cannot be reused").
+			if (CurrentBar <= lastFlatBar || HasLiveOrders()) return;
 
 			int dir = sig > 0 ? 1 : -1;
 			if (dir > 0 && !TradeLongs) return;
@@ -237,6 +240,35 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (marketPosition != MarketPosition.Flat) return;
 			FinishTrade();   // position is flat: the trade is over even if fill quantities did not line up
 			entryBar = -1;
+			lastFlatBar = CurrentBar;
+		}
+
+		private int lastFlatBar = -1;
+
+		private bool HasLiveOrders()
+		{
+			foreach (Order o in Orders)
+			{
+				if (o == null) continue;
+				switch (o.OrderState)
+				{
+					case OrderState.Initialized: case OrderState.Submitted: case OrderState.Accepted: case OrderState.Working:
+					case OrderState.TriggerPending: case OrderState.ChangePending: case OrderState.ChangeSubmitted:
+					case OrderState.CancelPending: case OrderState.CancelSubmitted:
+						return true;
+				}
+			}
+			return false;
+		}
+
+		protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled,
+			double averageFillPrice, OrderState orderState, DateTime time, ErrorCode error, string comment)
+		{
+			if (orderState != OrderState.Rejected) return;
+			Log(string.Format("TOMGrailTester [{0}] order '{1}' rejected ({2}) {3}", JournalTag, order.Name, error, comment), NinjaTrader.Cbi.LogLevel.Warning);
+			// A rejected stop/target would leave the position naked: flatten instead of terminating the strategy.
+			if (Position.MarketPosition == MarketPosition.Long) ExitLong("Reject flat", "TOM");
+			else if (Position.MarketPosition == MarketPosition.Short) ExitShort("Reject flat", "TOM");
 		}
 
 
