@@ -26,12 +26,17 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 Status ("node " + (node --version))
 
 # 2. tradingview-mcp
-$repo = Join-Path $lab 'tradingview-mcp-master'
-if (-not (Test-Path (Join-Path $repo 'package.json'))) {
+$repo = (Get-ChildItem $lab -Directory -Filter 'tradingview-mcp-*' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+if (-not $repo -or -not (Test-Path (Join-Path $repo 'package.json'))) {
   Status 'downloading iliaal/tradingview-mcp'
   $zip = Join-Path $lab 'tvmcp.zip'
-  Invoke-WebRequest 'https://codeload.github.com/iliaal/tradingview-mcp/zip/refs/heads/master' -OutFile $zip -UseBasicParsing
+  $ok = $false
+  foreach ($b in 'master','main') {
+    try { Invoke-WebRequest "https://github.com/iliaal/tradingview-mcp/archive/refs/heads/$b.zip" -OutFile $zip -UseBasicParsing; $ok = $true; break } catch { Status "branch $b : $($_.Exception.Message)" }
+  }
+  if (-not $ok) { throw 'cannot download iliaal/tradingview-mcp' }
   Expand-Archive $zip -DestinationPath $lab -Force
+  $repo = (Get-ChildItem $lab -Directory -Filter 'tradingview-mcp-*' | Select-Object -First 1).FullName
 }
 Push-Location $repo
 if (-not (Test-Path 'node_modules')) { Status 'npm install'; npm install --no-audit --no-fund | Out-Host }
