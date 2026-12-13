@@ -178,7 +178,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			StepAtr();
 			if (jOpenQty > 0) { jHi = Math.Max(jHi, High[0]); jLo = Math.Min(jLo, Low[0]); }
-			double sig = tom.GrailSignal[0];
+			double sig = tom.GrailSignal[0];   // keeps the indicator warm on historical bars
+			// Outside the Strategy Analyzer (account "Backtest") do not trade the historical load: positions opened there
+			// get re-submitted at the real-time transition on Playback (OCO reuse rejections, phantom trades).
+			if (State == State.Historical && (Account == null || Account.Name != "Backtest")) return;
 			if (CurrentBar < BarsRequiredToTrade || double.IsNaN(atr)) return;
 
 			if (Position.MarketPosition != MarketPosition.Flat)
