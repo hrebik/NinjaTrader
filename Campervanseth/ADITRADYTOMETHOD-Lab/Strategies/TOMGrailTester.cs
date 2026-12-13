@@ -89,7 +89,22 @@ namespace NinjaTrader.NinjaScript.Strategies
 				tom.ShowSierraTramp = false;
 				tom.ShowSierraSqueeze = false;
 				runId = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+				journaled = 0;
 			}
+			else if (State == State.Terminated)
+			{
+				try { if (tom != null) FlushJournal(); } catch { }
+			}
+		}
+
+		// Journals every closed trade exactly once. OnPositionUpdate is not reliably raised for strategies hosted
+		// in the Control Center, so this is also called at the top of every OnBarUpdate (before any new entry).
+		private int journaled;
+		private void FlushJournal()
+		{
+			if (!WriteJournal || SystemPerformance == null) return;
+			while (journaled < SystemPerformance.AllTrades.Count)
+				AppendJournal(SystemPerformance.AllTrades[journaled++]);
 		}
 
 		// Wilder ATR(14) seeded with an SMA — identical to the indicator's internal ATR (PEma wilder=true).
@@ -117,6 +132,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		protected override void OnBarUpdate()
 		{
 			StepAtr();
+			if (Position.MarketPosition == MarketPosition.Flat) FlushJournal();
 			double sig = tom.GrailSignal[0];
 			if (CurrentBar < BarsRequiredToTrade || double.IsNaN(atr)) return;
 
@@ -169,9 +185,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
 		{
-			if (marketPosition != MarketPosition.Flat || SystemPerformance.AllTrades.Count == 0) return;
-			Trade t = SystemPerformance.AllTrades[SystemPerformance.AllTrades.Count - 1];
-			if (WriteJournal) AppendJournal(t);
+			if (marketPosition != MarketPosition.Flat) return;
+			FlushJournal();
 			entryBar = -1;
 		}
 
