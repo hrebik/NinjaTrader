@@ -1,8 +1,9 @@
 # Summary of the TOM journal by instrument x tag x target R (net = after commission).
-param([string]$File = '')
+param([string]$File = '', [string]$Mode = 'PLAYBACK')
 $d = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'NinjaTrader 8\TOMJournal'
 if (-not $File) { $File = Join-Path $d 'tom-journal.csv' }
-$rows = Import-Csv $File
+$rows = Import-Csv $File | Where-Object { -not $Mode -or $_.mode -eq $Mode }
+Write-Host "rows: $(@($rows).Count) (mode=$Mode)"
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $out = foreach ($g in ($rows | Group-Object instrument, tag, target_r, side)) {
   $t = $g.Group | Sort-Object exit_time
