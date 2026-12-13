@@ -42,6 +42,7 @@ Push-Location $repo
 if (-not (Test-Path 'node_modules')) { Status 'npm install'; npm install --no-audit --no-fund | Out-Host }
 Pop-Location
 $cli = Join-Path $repo 'src\cli\index.js'
+function Tv { $ErrorActionPreference = 'Continue'; $o = (& node $cli @args 2>&1 | ForEach-Object { "$_" }) -join "`n"; return $o }
 
 # 3. Pine script
 $pine = Join-Path $lab 'TOM_Grail_Tester.pine'
@@ -49,13 +50,13 @@ Invoke-WebRequest 'https://raw.githubusercontent.com/hrebik/NinjaTrader/tom-meth
 Status "pine at $pine"
 
 # 4. TradingView Desktop with CDP
-$st = (& node $cli status 2>&1 | Out-String)
+$st = Tv status
 if ($st -notmatch '"success"\s*:\s*true') {
   Status 'launching TradingView Desktop with --remote-debugging-port=9222'
-  & node $cli launch 2>&1 | Out-String | Set-Content (Join-Path $outD '_launch.txt')
+  Tv launch | Set-Content (Join-Path $outD '_launch.txt')
   Start-Sleep 15
 }
-& node $cli status 2>&1 | Out-String | Set-Content (Join-Path $outD '_status.txt')
+Tv status | Set-Content (Join-Path $outD '_status.txt')
 Status 'ready - waiting for requests'
 
 # 5. request loop
@@ -70,7 +71,7 @@ while (-not (Test-Path (Join-Path $io 'stop.txt'))) {
       $args2 = @(Get-Content $f.FullName -Raw | ConvertFrom-Json)
       $args2 = $args2 | ForEach-Object { if ($_ -eq '{PINE}') { $pine } else { [string]$_ } }
       Status ("run $name : tv " + ($args2 -join ' '))
-      $res = (& node $cli @args2 2>&1 | Out-String)
+      $res = Tv @args2
     } catch { $res = "ERROR: $($_.Exception.Message)" }
     Set-Content -Path (Join-Path $outD "$name.txt") -Value $res -Encoding UTF8
     Remove-Item $f.FullName -Force -ErrorAction SilentlyContinue
