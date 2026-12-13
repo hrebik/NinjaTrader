@@ -72,9 +72,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 				EndTime = 215500;
 				WriteJournal = true;
 				JournalTag = "";
+				Variant = 0;
 			}
 			else if (State == State.DataLoaded)
 			{
+				ApplyVariant();
 				tom = ADITRADYTOMETHOD();
 				tom.GrailMinScore = MinScore;
 				tom.GrailStopBuffer = StopBuffer;
@@ -173,6 +175,34 @@ namespace NinjaTrader.NinjaScript.Strategies
 			entryBar = -1;
 		}
 
+
+		// Variant grid for multi-instance stress tests: dir (+1 long / -1 short), TargetR, MinScore, StopBuffer, MinRisk.
+		private static readonly double[,] VariantGrid = new double[,]
+		{
+			{ +1, 1,   2, 0.1,  0.3 }, { -1, 1,   2, 0.1,  0.3 }, { +1, 2,   2, 0.1,  0.3 }, { -1, 2,   2, 0.1,  0.3 },   //  1- 4
+			{ +1, 1,   3, 0.1,  0.3 }, { -1, 1,   3, 0.1,  0.3 }, { +1, 2,   3, 0.1,  0.3 }, { -1, 2,   3, 0.1,  0.3 },   //  5- 8
+			{ +1, 1.5, 3, 0.1,  0.3 }, { -1, 1.5, 3, 0.1,  0.3 },                                                         //  9-10
+			{ +1, 1,   3, 0.25, 0.5 }, { -1, 1,   3, 0.25, 0.5 }, { +1, 2,   3, 0.25, 0.5 }, { -1, 2,   3, 0.25, 0.5 },   // 11-14
+			{ +1, 1,   4, 0.1,  0.3 }, { -1, 1,   4, 0.1,  0.3 }, { +1, 2,   4, 0.1,  0.3 }, { -1, 2,   4, 0.1,  0.3 },   // 15-18
+			{ +1, 3,   3, 0.1,  0.3 }, { -1, 3,   3, 0.1,  0.3 },                                                         // 19-20
+			{ +1, 1,   1, 0.1,  0.3 }, { -1, 1,   1, 0.1,  0.3 }, { +1, 2,   1, 0.1,  0.3 }, { -1, 2,   1, 0.1,  0.3 },   // 21-24
+			{ +1, 1,   3, 0.1,  0.6 }, { -1, 1,   3, 0.1,  0.6 }, { +1, 1.5, 3, 0.1,  0.6 }, { -1, 1.5, 3, 0.1,  0.6 },   // 25-28
+			{ +1, 2,   3, 0.1,  0.6 }, { -1, 2,   3, 0.1,  0.6 },                                                         // 29-30
+		};
+
+		private void ApplyVariant()
+		{
+			if (Variant <= 0) return;
+			int i = Math.Min(Variant, VariantGrid.GetLength(0)) - 1;
+			int dir = (int)VariantGrid[i, 0];
+			TradeLongs = dir > 0; TradeShorts = dir < 0;
+			TargetR = VariantGrid[i, 1]; MinScore = (int)VariantGrid[i, 2];
+			StopBuffer = VariantGrid[i, 3]; MinRisk = VariantGrid[i, 4];
+			if (string.IsNullOrEmpty(JournalTag))
+				JournalTag = string.Format(CultureInfo.InvariantCulture, "v{0:00}-{1}-{2:0.#}R-s{3}-b{4:0.##}-m{5:0.##}",
+					i + 1, dir > 0 ? "L" : "S", TargetR, MinScore, StopBuffer, MinRisk);
+		}
+
 		private static string Q(string s) { return "\"" + (s ?? "").Replace("\"", "\"\"") + "\""; }
 		private static string F(double v, string fmt = "0.########") { return double.IsNaN(v) ? "" : v.ToString(fmt, CultureInfo.InvariantCulture); }
 
@@ -209,6 +239,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		#region Properties
+		[NinjaScriptProperty, Range(0, 99)]
+		[Display(Name = "Variant (0 = manual, 1-30 = preset grid)", Order = 0, GroupName = "1. Test")]
+		public int Variant { get; set; }
+
 		[NinjaScriptProperty, Range(0.25, 10)]
 		[Display(Name = "Target (R multiple)", Order = 1, GroupName = "1. Test")]
 		public double TargetR { get; set; }
