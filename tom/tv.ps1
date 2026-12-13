@@ -54,7 +54,24 @@ $st = Tv status
 if ($st -notmatch '"success"\s*:\s*true') {
   Status 'launching TradingView Desktop with --remote-debugging-port=9222'
   Tv launch | Set-Content (Join-Path $outD '_launch.txt')
-  Start-Sleep 15
+  Start-Sleep 10
+  if ((Tv status) -notmatch '"success"\s*:\s*true') {
+    # Microsoft Store (MSIX) build: pass the flag through ELECTRON_EXTRA_LAUNCH_ARGS and start via AppsFolder
+    $pkg = Get-AppxPackage *TradingView* | Select-Object -First 1
+    if ($pkg) {
+      Status "MSIX $($pkg.PackageFamilyName) - launching via AppsFolder with ELECTRON_EXTRA_LAUNCH_ARGS"
+      Get-Process TradingView -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+      Start-Sleep 2
+      [Environment]::SetEnvironmentVariable('ELECTRON_EXTRA_LAUNCH_ARGS', '--remote-debugging-port=9222', 'User')
+      $env:ELECTRON_EXTRA_LAUNCH_ARGS = '--remote-debugging-port=9222'
+      $appId = (Get-StartApps | Where-Object { $_.AppID -like "$($pkg.PackageFamilyName)!*" } | Select-Object -First 1).AppID
+      if (-not $appId) { $appId = "$($pkg.PackageFamilyName)!TradingView.Desktop" }
+      Start-Process explorer.exe "shell:AppsFolder\$appId"
+      for ($i = 0; $i -lt 20; $i++) { Start-Sleep 3; if ((Tv status) -match '"success"\s*:\s*true') { break } }
+      [Environment]::SetEnvironmentVariable('ELECTRON_EXTRA_LAUNCH_ARGS', $null, 'User')
+      Status 'ELECTRON_EXTRA_LAUNCH_ARGS removed again'
+    } else { Status 'TradingView Desktop not found (neither classic nor MSIX)' }
+  }
 }
 Tv status | Set-Content (Join-Path $outD '_status.txt')
 Status 'ready - waiting for requests'
