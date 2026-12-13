@@ -26,11 +26,11 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 Status ("node " + (node --version))
 
 # 2. tradingview-mcp
-$repo = Join-Path $lab 'tradingview-mcp-main'
+$repo = Join-Path $lab 'tradingview-mcp-master'
 if (-not (Test-Path (Join-Path $repo 'package.json'))) {
   Status 'downloading iliaal/tradingview-mcp'
   $zip = Join-Path $lab 'tvmcp.zip'
-  Invoke-WebRequest 'https://codeload.github.com/iliaal/tradingview-mcp/zip/refs/heads/main' -OutFile $zip -UseBasicParsing
+  Invoke-WebRequest 'https://codeload.github.com/iliaal/tradingview-mcp/zip/refs/heads/master' -OutFile $zip -UseBasicParsing
   Expand-Archive $zip -DestinationPath $lab -Force
 }
 Push-Location $repo
