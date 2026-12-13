@@ -15,6 +15,7 @@ targetR     = input.float(1.0, "Target (R multiple)", minval = 0.25, step = 0.25
 minScore    = input.int(3, "Minimum Grail score (1-4)", minval = 1, maxval = 4, group = "Test")
 tradeLongs  = input.bool(true, "Trade longs", group = "Test")
 tradeShorts = input.bool(true, "Trade shorts", group = "Test")
+invert      = input.bool(false, "Invert (trade against the signal: stop and target swapped)", group = "Test")
 exitSession = input.bool(true, "Exit at session close", group = "Test")
 useTime     = input.bool(false, "Only enter inside session window", group = "Test")
 entrySess   = input.session("0930-1555", "Entry window (exchange time)", group = "Test")
@@ -140,37 +141,42 @@ if bar_index >= warm and not na(atr) and atr > 0
 int sig = buySig ? 1 : sellSig ? -1 : 0
 
 // ---- execution
+// Normal: buy signal -> long, stop below, target TargetR x risk above.
+// Invert: buy signal -> short, stop at the normal target distance, target at the normal stop (R:R becomes 1 : TargetR).
 var float tStop = na
-var float tRef = na
+var float tRiskMult = na   // distance to stop in units of "base risk"
+var float tTgtMult = na    // distance to target in units of "base risk"
 inWindow = not useTime or not na(time(timeframe.period, entrySess))
 
 if strategy.position_size == 0 and sig != 0 and inWindow and not (exitSession and session.islastbar)
-    if sig > 0 and tradeLongs
-        risk = math.max(close - (low - stopBuf * atr), minRisk * atr)
-        tStop := close - risk
-        tRef := close
+    baseRisk = sig > 0 ? math.max(close - (low - stopBuf * atr), minRisk * atr) : math.max((high + stopBuf * atr) - close, minRisk * atr)
+    dir = invert ? -sig : sig
+    tRiskMult := invert ? targetR : 1.0
+    tTgtMult := invert ? 1.0 : targetR
+    stopDist = baseRisk * tRiskMult
+    tgtDist = baseRisk * tTgtMult
+    if dir > 0 and (invert ? tradeShorts : tradeLongs)
+        tStop := close - stopDist
         strategy.entry("TOM L", strategy.long)
-        strategy.exit("TOM L x", "TOM L", stop = tStop, limit = close + targetR * risk)
-    else if sig < 0 and tradeShorts
-        risk = math.max((high + stopBuf * atr) - close, minRisk * atr)
-        tStop := close + risk
-        tRef := close
+        strategy.exit("TOM L x", "TOM L", stop = tStop, limit = close + tgtDist)
+    else if dir < 0 and (invert ? tradeLongs : tradeShorts)
+        tStop := close + stopDist
         strategy.entry("TOM S", strategy.short)
-        strategy.exit("TOM S x", "TOM S", stop = tStop, limit = close - targetR * risk)
+        strategy.exit("TOM S x", "TOM S", stop = tStop, limit = close - tgtDist)
 
-// re-anchor the target to the actual fill (true TargetR : 1)
+// re-anchor the target to the actual fill (keeps the exact R:R)
 if strategy.position_size > 0
     fill = strategy.position_avg_price
     rk = fill - tStop
     if rk > 0
-        strategy.exit("TOM L x", "TOM L", stop = tStop, limit = fill + targetR * rk)
+        strategy.exit("TOM L x", "TOM L", stop = tStop, limit = fill + rk * tTgtMult / tRiskMult)
     else
         strategy.close("TOM L", comment = "Gap stop")
 if strategy.position_size < 0
     fill = strategy.position_avg_price
     rk = tStop - fill
     if rk > 0
-        strategy.exit("TOM S x", "TOM S", stop = tStop, limit = fill - targetR * rk)
+        strategy.exit("TOM S x", "TOM S", stop = tStop, limit = fill - rk * tTgtMult / tRiskMult)
     else
         strategy.close("TOM S", comment = "Gap stop")
 

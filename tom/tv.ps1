@@ -59,17 +59,39 @@ if ($st -notmatch '"success"\s*:\s*true') {
     # Microsoft Store (MSIX) build: pass the flag through ELECTRON_EXTRA_LAUNCH_ARGS and start via AppsFolder
     $pkg = Get-AppxPackage *TradingView* | Select-Object -First 1
     if ($pkg) {
-      Status "MSIX $($pkg.PackageFamilyName) - launching via AppsFolder with ELECTRON_EXTRA_LAUNCH_ARGS"
+      Status "MSIX $($pkg.PackageFamilyName) - relaunching with the debug port"
       Get-Process TradingView -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
       Start-Sleep 2
-      [Environment]::SetEnvironmentVariable('ELECTRON_EXTRA_LAUNCH_ARGS', '--remote-debugging-port=9222', 'User')
-      $env:ELECTRON_EXTRA_LAUNCH_ARGS = '--remote-debugging-port=9222'
       $appId = (Get-StartApps | Where-Object { $_.AppID -like "$($pkg.PackageFamilyName)!*" } | Select-Object -First 1).AppID
       if (-not $appId) { $appId = "$($pkg.PackageFamilyName)!TradingView.Desktop" }
-      Start-Process explorer.exe "shell:AppsFolder\$appId"
-      for ($i = 0; $i -lt 20; $i++) { Start-Sleep 3; if ((Tv status) -match '"success"\s*:\s*true') { break } }
-      [Environment]::SetEnvironmentVariable('ELECTRON_EXTRA_LAUNCH_ARGS', $null, 'User')
-      Status 'ELECTRON_EXTRA_LAUNCH_ARGS removed again'
+      $flag = '--remote-debugging-port=9222'
+      function WaitCdp { for ($i = 0; $i -lt 15; $i++) { Start-Sleep 3; if ((Tv status) -match '"success"\s*:\s*true') { return $true } }; return $false }
+      $up = $false
+      # a) App execution alias (passes arguments, unlike AppsFolder)
+      $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\TradingView.exe'
+      if (Test-Path $alias) {
+        Status "start via alias $alias"
+        Start-Process -FilePath $alias -ArgumentList $flag
+        $up = WaitCdp
+      }
+      # b) run the packaged exe inside its package context with the flag
+      if (-not $up) {
+        Get-Process TradingView -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+        $exe = Join-Path $pkg.InstallLocation 'TradingView.exe'
+        $appIdShort = ($appId -split '!')[-1]
+        Status "start via Invoke-CommandInDesktopPackage ($appIdShort)"
+        try { Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId $appIdShort -Command $exe -Args $flag; $up = WaitCdp }
+        catch { Status "Invoke-CommandInDesktopPackage failed: $($_.Exception.Message)" }
+      }
+      # c) last resort: environment variable + AppsFolder
+      if (-not $up) {
+        Get-Process TradingView -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+        [Environment]::SetEnvironmentVariable('ELECTRON_EXTRA_LAUNCH_ARGS', $flag, 'User')
+        Start-Process explorer.exe "shell:AppsFolder\$appId"
+        $up = WaitCdp
+        [Environment]::SetEnvironmentVariable('ELECTRON_EXTRA_LAUNCH_ARGS', $null, 'User')
+      }
+      Status ("CDP up: " + $up)
     } else { Status 'TradingView Desktop not found (neither classic nor MSIX)' }
   }
 }
@@ -80,7 +102,7 @@ Status 'ready - waiting for requests'
 $idle = 0
 while (-not (Test-Path (Join-Path $io 'stop.txt'))) {
   $files = Get-ChildItem $cmdD -Filter *.json -ErrorAction SilentlyContinue | Sort-Object Name
-  if (-not $files) { Start-Sleep 2; $idle += 2; if ($idle -gt 14400) { Status 'idle 4h - exit'; break }; continue }
+  if (-not $files) { Start-Sleep 2; $idle += 2; if ($idle -gt 43200) { Status 'idle 12h - exit'; break }; continue }
   $idle = 0
   foreach ($f in $files) {
     $name = [IO.Path]::GetFileNameWithoutExtension($f.Name)
