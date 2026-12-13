@@ -31,6 +31,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private double sigClose, sigStop, sigAtr;
 		private DateTime sigTime;
 		private double tradeStop, tradeTarget, tradeEntry;
+		private int sigRiskTicks;
 		private int entryBar = -1;
 		private string runId;
 
@@ -209,8 +210,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 			sigStop = Instrument.MasterInstrument.RoundToTickSize(c - dir * risk);
 			double tgt = Instrument.MasterInstrument.RoundToTickSize(c + dir * TargetR * risk);
 
-			SetStopLoss("TOM", CalculationMode.Price, sigStop, false);
-			SetProfitTarget("TOM", CalculationMode.Price, tgt);
+			// Stop and target in ticks from the actual fill: exact 1:TargetR from the fill, never on the wrong side of
+			// the market, and no order modification after the fill (that caused OCO-reuse / stop-above-market rejects).
+			int riskTicks = Math.Max(1, (int)Math.Round(risk / TickSize));
+			sigRiskTicks = riskTicks;
+			SetStopLoss("TOM", CalculationMode.Ticks, riskTicks, false);
+			SetProfitTarget("TOM", CalculationMode.Ticks, Math.Max(1, (int)Math.Round(TargetR * riskTicks)));
 			tradeStop = sigStop; tradeTarget = tgt; tradeEntry = c;
 			if (dir > 0) EnterLong(Contracts, "TOM"); else EnterShort(Contracts, "TOM");
 		}
@@ -220,19 +225,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			RecordExecution(execution, price, quantity, time);
 			if (execution.Order == null || execution.Order.Name != "TOM" || execution.Order.OrderState != OrderState.Filled) return;
-			// Re-anchor the target to the real fill so the trade is a true TargetR : 1.
+			// Stop/target are tick offsets from the fill (set before entry); only record the real levels here.
 			double fill = execution.Order.AverageFillPrice;
 			int dir = execution.Order.IsLong ? 1 : -1;
-			double risk = dir * (fill - sigStop);
+			double risk = sigRiskTicks * TickSize;
 			tradeEntry = fill; entryBar = CurrentBar;
-			if (risk <= 0)
-			{
-				// gapped through the stop: leave immediately at market
-				if (dir > 0) ExitLong("Gap stop", "TOM"); else ExitShort("Gap stop", "TOM");
-				return;
-			}
-			tradeTarget = Instrument.MasterInstrument.RoundToTickSize(fill + dir * TargetR * risk);
-			SetProfitTarget("TOM", CalculationMode.Price, tradeTarget);
+			sigStop = fill - dir * risk;
+			tradeStop = sigStop;
+			tradeTarget = fill + dir * Math.Max(1, Math.Round(TargetR * sigRiskTicks)) * TickSize;
 		}
 
 		protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
