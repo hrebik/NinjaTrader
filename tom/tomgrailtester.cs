@@ -89,37 +89,58 @@ namespace NinjaTrader.NinjaScript.Strategies
 				tom.ShowSierraTramp = false;
 				tom.ShowSierraSqueeze = false;
 				runId = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-				journaled = 0;
+				jRows = 0; jOpenQty = 0;
 			}
 			else if (State == State.Realtime)
 			{
-				FlushJournal();
 				Diag("realtime");
 			}
 			else if (State == State.Terminated)
 			{
-				try { if (tom != null) { FlushJournal(); Diag("terminated"); } } catch { }
+				try { if (tom != null) Diag("terminated"); } catch { }
 			}
 		}
 
-		// Journals every closed trade exactly once. OnPositionUpdate is not reliably raised for strategies hosted
-		// in the Control Center, so this is also called at the top of every OnBarUpdate (before any new entry).
-		private int journaled;
+		// Trade recorder built from the strategy's own executions. SystemPerformance.AllTrades stays empty for
+		// Control Center-hosted strategies on the Playback connection, so the journal cannot rely on it.
+		private int jDir, jOpenQty, jExitQty, jRows;
+		private double jEntryValue, jExitValue, jComm, jHi, jLo;
+		private DateTime jEntryTime, jExitTime;
+		private string jExitName = "";
+
+		private void RecordExecution(Execution e, double price, int qty, DateTime time)
+		{
+			if (e == null || e.Order == null || qty <= 0) return;
+			int eDir = e.MarketPosition == MarketPosition.Long ? 1 : -1;
+			bool isEntry = e.Order.Name == "TOM";
+			if (!isEntry && jOpenQty == 0) return;   // exit of a position whose entry we never saw (e.g. carried over from history)
+			if (isEntry)
+			{
+				if (jOpenQty == 0 || eDir != jDir)
+				{
+					jOpenQty = 0; jDir = eDir; jEntryTime = time; jHi = price; jLo = price;
+					jEntryValue = 0; jExitValue = 0; jExitQty = 0; jComm = 0; jExitName = "";
+				}
+				jEntryValue += price * qty; jOpenQty += qty; jComm += e.Commission;
+				return;
+			}
+			jExitValue += price * qty; jExitQty += qty; jComm += e.Commission;
+			jExitName = e.Order.Name; jExitTime = time;
+			jHi = Math.Max(jHi, price); jLo = Math.Min(jLo, price);
+			if (jExitQty < jOpenQty) return;
+			if (WriteJournal) AppendJournal();
+			jRows++;
+			jOpenQty = 0; jExitQty = 0;
+		}
+
 		private void Diag(string where)
 		{
 			try
 			{
-				Log(string.Format(CultureInfo.InvariantCulture, "TOMJournal {0} [{1}] write={2} trades={3} journaled={4} -> {5}",
-					where, JournalTag, WriteJournal, SystemPerformance != null ? SystemPerformance.AllTrades.Count : -1, journaled, TomJournalFile.PathCsv),
-					NinjaTrader.Cbi.LogLevel.Information);
+				Log(string.Format(CultureInfo.InvariantCulture, "TOMJournal {0} [{1}] write={2} rows={3} open={4} -> {5}",
+					where, JournalTag, WriteJournal, jRows, jOpenQty, TomJournalFile.PathCsv), NinjaTrader.Cbi.LogLevel.Information);
 			}
 			catch { }
-		}
-		private void FlushJournal()
-		{
-			if (!WriteJournal || SystemPerformance == null) return;
-			while (journaled < SystemPerformance.AllTrades.Count)
-				AppendJournal(SystemPerformance.AllTrades[journaled++]);
 		}
 
 		// Wilder ATR(14) seeded with an SMA — identical to the indicator's internal ATR (PEma wilder=true).
@@ -147,7 +168,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		protected override void OnBarUpdate()
 		{
 			StepAtr();
-			if (Position.MarketPosition == MarketPosition.Flat) FlushJournal();
+			if (jOpenQty > 0) { jHi = Math.Max(jHi, High[0]); jLo = Math.Min(jLo, Low[0]); }
 			double sig = tom.GrailSignal[0];
 			if (CurrentBar < BarsRequiredToTrade || double.IsNaN(atr)) return;
 
@@ -182,6 +203,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
 			MarketPosition marketPosition, string orderId, DateTime time)
 		{
+			RecordExecution(execution, price, quantity, time);
 			if (execution.Order == null || execution.Order.Name != "TOM" || execution.Order.OrderState != OrderState.Filled) return;
 			// Re-anchor the target to the real fill so the trade is a true TargetR : 1.
 			double fill = execution.Order.AverageFillPrice;
@@ -201,7 +223,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 		protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
 		{
 			if (marketPosition != MarketPosition.Flat) return;
-			FlushJournal();
 			entryBar = -1;
 		}
 
@@ -240,29 +261,35 @@ namespace NinjaTrader.NinjaScript.Strategies
 			"run_id,source,mode,account,strategy,instrument,bars,target_r,min_score,tag,side,qty,score,signal_time,entry_time,exit_time,minutes,"
 			+ "signal_close,entry,stop,target,exit,exit_reason,risk_ticks,pnl_ticks,pnl_usd,fees_usd,net_usd,r,mae_ticks,mfe_ticks,atr,notes";
 
-		private void AppendJournal(Trade t)
+		private void AppendJournal()
 		{
 			try
 			{
 				double tick = Instrument.MasterInstrument.TickSize;
-				double riskTicks = Math.Abs(tradeEntry - sigStop) / tick;
-				double net = t.ProfitCurrency;            // NT trade P&L in currency (commission is reported separately)
-				double fees = t.Commission;
+				double pv = Instrument.MasterInstrument.PointValue;
+				int qty = jOpenQty;
+				double entry = jEntryValue / jOpenQty, exit = jExitValue / jExitQty;
+				double pnlPts = (exit - entry) * jDir;
+				double net = pnlPts * pv * qty;                    // gross P&L in currency
+				double fees = jComm;
 				double netAfterFees = net - fees;
-				double riskUsd = riskTicks * tick * Instrument.MasterInstrument.PointValue * t.Quantity;
+				double riskTicks = Math.Abs(entry - sigStop) / tick;
+				double riskUsd = riskTicks * tick * pv * qty;
 				double r = riskUsd > 0 ? net / riskUsd : double.NaN;
+				double mfe = (jDir > 0 ? jHi - entry : entry - jLo) / tick;
+				double mae = (jDir > 0 ? entry - jLo : jHi - entry) / tick;
 				string acct = Account != null ? Account.Name : "";
 				string mode = State == State.Historical ? "BACKTEST" : acct.StartsWith("Playback", StringComparison.OrdinalIgnoreCase) ? "PLAYBACK"
 					: acct.StartsWith("Sim", StringComparison.OrdinalIgnoreCase) ? "SIM" : "LIVE";
 				string bars = BarsPeriod.Value + " " + BarsPeriod.BarsPeriodType;
 				string line = string.Join(",", new[] {
 					runId, "strategy", mode, Q(acct), Q(Name), Q(Instrument.FullName), Q(bars), F(TargetR, "0.##"), MinScore.ToString(CultureInfo.InvariantCulture), Q(JournalTag),
-					t.Entry.MarketPosition == MarketPosition.Long ? "long" : "short", t.Quantity.ToString(CultureInfo.InvariantCulture), sigScore.ToString(CultureInfo.InvariantCulture),
-					sigTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), t.Entry.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-					t.Exit.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), F((t.Exit.Time - t.Entry.Time).TotalMinutes, "0.0"),
-					F(sigClose), F(t.Entry.Price), F(sigStop), F(tradeTarget), F(t.Exit.Price), Q(t.Exit.Name), F(riskTicks, "0.#"),
-					F(t.ProfitTicks, "0.#"), F(net, "0.00"), F(fees, "0.00"), F(netAfterFees, "0.00"), F(r, "0.000"),
-					F(t.MaeTicks, "0.#"), F(t.MfeTicks, "0.#"), F(sigAtr, "0.####"), Q("") });
+					jDir > 0 ? "long" : "short", qty.ToString(CultureInfo.InvariantCulture), sigScore.ToString(CultureInfo.InvariantCulture),
+					sigTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), jEntryTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+					jExitTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), F((jExitTime - jEntryTime).TotalMinutes, "0.0"),
+					F(sigClose), F(entry), F(sigStop), F(tradeTarget), F(exit), Q(jExitName), F(riskTicks, "0.#"),
+					F(pnlPts / tick, "0.#"), F(net, "0.00"), F(fees, "0.00"), F(netAfterFees, "0.00"), F(r, "0.000"),
+					F(mae, "0.#"), F(mfe, "0.#"), F(sigAtr, "0.####"), Q("") });
 				TomJournalFile.Append(line);
 			}
 			catch (Exception e)
