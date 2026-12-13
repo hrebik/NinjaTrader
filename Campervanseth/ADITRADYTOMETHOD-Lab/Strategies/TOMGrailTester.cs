@@ -93,6 +93,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 			else if (State == State.Realtime)
 			{
+				// Anything still open from the historical pass is not a real-time trade: start clean.
+				jOpenQty = 0; jExitQty = 0; jEntryOrderId = "";
 				Diag("realtime");
 			}
 			else if (State == State.Terminated)
@@ -106,28 +108,35 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private int jDir, jOpenQty, jExitQty, jRows;
 		private double jEntryValue, jExitValue, jComm, jHi, jLo;
 		private DateTime jEntryTime, jExitTime;
-		private string jExitName = "";
+		private string jExitName = "", jEntryOrderId = "";
 
 		private void RecordExecution(Execution e, double price, int qty, DateTime time)
 		{
 			if (e == null || e.Order == null || qty <= 0) return;
 			int eDir = e.MarketPosition == MarketPosition.Long ? 1 : -1;
-			bool isEntry = e.Order.Name == "TOM";
-			if (!isEntry && jOpenQty == 0) return;   // exit of a position whose entry we never saw (e.g. carried over from history)
-			if (isEntry)
+			if (e.Order.Name == "TOM")
 			{
-				if (jOpenQty == 0 || eDir != jDir)
+				if (e.Order.OrderId != jEntryOrderId)
 				{
-					jOpenQty = 0; jDir = eDir; jEntryTime = time; jHi = price; jLo = price;
-					jEntryValue = 0; jExitValue = 0; jExitQty = 0; jComm = 0; jExitName = "";
+					// A new entry order: close out (or drop) whatever the previous record still holds.
+					if (jOpenQty > 0 && jExitQty > 0) FinishTrade();
+					jOpenQty = 0; jExitQty = 0; jEntryOrderId = e.Order.OrderId;
+					jDir = eDir; jEntryTime = time; jHi = price; jLo = price;
+					jEntryValue = 0; jExitValue = 0; jComm = 0; jExitName = "";
 				}
 				jEntryValue += price * qty; jOpenQty += qty; jComm += e.Commission;
 				return;
 			}
+			if (jOpenQty == 0) return;   // exit of a position whose entry we never saw (e.g. carried over from history)
 			jExitValue += price * qty; jExitQty += qty; jComm += e.Commission;
 			jExitName = e.Order.Name; jExitTime = time;
 			jHi = Math.Max(jHi, price); jLo = Math.Min(jLo, price);
-			if (jExitQty < jOpenQty) return;
+			if (jExitQty >= jOpenQty) FinishTrade();
+		}
+
+		private void FinishTrade()
+		{
+			if (jOpenQty <= 0 || jExitQty <= 0) return;
 			if (WriteJournal) AppendJournal();
 			jRows++;
 			jOpenQty = 0; jExitQty = 0;
@@ -223,6 +232,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
 		{
 			if (marketPosition != MarketPosition.Flat) return;
+			FinishTrade();   // position is flat: the trade is over even if fill quantities did not line up
 			entryBar = -1;
 		}
 
@@ -267,7 +277,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			{
 				double tick = Instrument.MasterInstrument.TickSize;
 				double pv = Instrument.MasterInstrument.PointValue;
-				int qty = jOpenQty;
+				int qty = Math.Min(jOpenQty, jExitQty);
 				double entry = jEntryValue / jOpenQty, exit = jExitValue / jExitQty;
 				double pnlPts = (exit - entry) * jDir;
 				double net = pnlPts * pv * qty;                    // gross P&L in currency
