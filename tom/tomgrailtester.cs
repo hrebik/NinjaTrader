@@ -91,15 +91,30 @@ namespace NinjaTrader.NinjaScript.Strategies
 				runId = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 				journaled = 0;
 			}
+			else if (State == State.Realtime)
+			{
+				FlushJournal();
+				Diag("realtime");
+			}
 			else if (State == State.Terminated)
 			{
-				try { if (tom != null) FlushJournal(); } catch { }
+				try { if (tom != null) { FlushJournal(); Diag("terminated"); } } catch { }
 			}
 		}
 
 		// Journals every closed trade exactly once. OnPositionUpdate is not reliably raised for strategies hosted
 		// in the Control Center, so this is also called at the top of every OnBarUpdate (before any new entry).
 		private int journaled;
+		private void Diag(string where)
+		{
+			try
+			{
+				Log(string.Format(CultureInfo.InvariantCulture, "TOMJournal {0} [{1}] write={2} trades={3} journaled={4} -> {5}",
+					where, JournalTag, WriteJournal, SystemPerformance != null ? SystemPerformance.AllTrades.Count : -1, journaled, TomJournalFile.PathCsv),
+					NinjaTrader.Cbi.LogLevel.Information);
+			}
+			catch { }
+		}
 		private void FlushJournal()
 		{
 			if (!WriteJournal || SystemPerformance == null) return;
@@ -250,7 +265,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 					F(t.MaeTicks, "0.#"), F(t.MfeTicks, "0.#"), F(sigAtr, "0.####"), Q("") });
 				TomJournalFile.Append(line);
 			}
-			catch (Exception e) { Print("TOMGrailTester journal write failed: " + e.Message); }
+			catch (Exception e)
+			{
+				Print("TOMGrailTester journal write failed: " + e.Message);
+				try { Log("TOMJournal write failed [" + JournalTag + "]: " + e.Message, NinjaTrader.Cbi.LogLevel.Warning); } catch { }
+			}
 		}
 
 		#region Properties
