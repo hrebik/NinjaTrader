@@ -144,16 +144,33 @@ Komunitní alternativy (ovládají TradingView Desktop přes CDP, ukazují i equ
 Pozor na souběh: na Omenu pracuje agent (Codex) v TradingView na layoutu „QGS Backtest NQ“ přes stejný účet. Desktop bridge
 by s ním soupeřil o stejné okno/layout. Oficiální MCP běží na serveru TradingView a layout nemění.
 
-## 6. Stav a známé problémy (13. 12. 2026)
+## 6. Stav a známé problémy (13. 12. 2026, večer)
 
-* Na Omenu: soubory nainstalované, **NT zatím nezkompiloval** a backtesty **zatím neproběhly**.
-* Disk C: na Omenu uvolněn (179 GB volno, 12. 12. 23:36). NinjaTrader na Omenu běží, Nemesis (L2AzimuthModules) je nainstalovaný.
-* Kompilace v NT (F5) restartuje NinjaScript a zastaví běžící strategie. Proto se nespouštěla, dokud na Omenu běží Nemesis / práce agenta.
-* Na Omenu souběžně běží jiná agentní práce (Codex / QuantGeeks) v terminálu. GUI kroky (NT kompilace, Strategy Analyzer) dělat, když stroj není vytížený.
-* Kód nebyl zkompilovaný v NT. Pokud F5 ukáže chyby, nejpravděpodobnější místa jsou názvy vlastností `Trade` (`MaeTicks`, `MfeTicks`, `ProfitTicks`) a SharpDX v `TOMJournal.OnRender`.
-* Druhé PC (`desktop-s10go5p`) má v NT8 omylem nainstalované stejné 3 soubory (první pokus, než se ukázalo, že to není Omen). Jsou neškodné. Na tom PC jsou navíc
-  `Indicators\nemesis.cs` a `AddOns\@@nemesisfootprint.cs` dva identické soubory, takže hrozí duplicitní třídy při kompilaci.
+* Omen: NT 8.1.8.4 **bez updatu**; kompilace prošla po náhradě `@` souborů z 8.1.6 (`tom/fixat.ps1`, záloha `Documents\NinjaTrader 8\at-backup-20261213-172417`).
+* **Strategie z grafu = pád NT** při 10 instancích (race v `ChartControl`). Spouštět z Control Center → Strategies (viz PROCESS.md §5).
+* Playback101 má Initial cash 10 M (5 k nestačilo na marži 10 instancí).
+* Journal z `SystemPerformance` na Playbacku nefunguje → recorder z vlastních exekucí (commit 09ef296). Ověřeno: Net v reportu = Realized v NT
+  u 6/10 variant na cent, u zbylých rozdíl jen o obchod přenesený z historické části.
+* Replay data NQ 12-26 mají mezeru cca 04.11. 06:00 – 05.11. 22:00 → test „04.–07.11.“ reálně pokrývá ~1,5 obchodního dne.
+* Druhé PC (`desktop-s10go5p`) má omylem nainstalované 3 soubory z prvního pokusu (neškodné).
 
 ## 7. Výsledky
 
-_Doplní se po bězích: tabulka NQ / ES / RTY × RR 1:1 / 1:2: počet obchodů, win rate, PF, net, max DD, expectancy v R._
+### Stress test 1 — NQ 12-26, 500 tick, Playback 04.–07.11.2026, 10 instancí najednou (Control Center), net po komisích
+
+| Var | Směr | R | Skóre | Obchody | Win % | BE % | Net USD | PF | Avg R |
+|---|---|---|---|---|---|---|---|---|---|
+| v01 | long | 1 | 2 | 61 | 47,5 | 50 | −1 406 | 0,86 | −0,01 |
+| v03 | long | 2 | 2 | 61 | 34,4 | 33,3 | +244 | 1,02 | 0,05 |
+| v05 | long | 1 | 3 | 28 | 42,9 | 50 | −1 661 | 0,61 | −0,13 |
+| v07 | long | 2 | 3 | 27 | 33,3 | 33,3 | −1 761 | 0,65 | −0,01 |
+| v09 | long | 1,5 | 3 | 28 | 42,9 | 40 | −356 | 0,92 | 0,07 |
+| v02 | short | 1 | 2 | 54 | 50,0 | 50 | +249 | 1,03 | 0,10 |
+| v04 | short | 2 | 2 | 56 | 33,9 | 33,3 | −1 573 | 0,89 | 0,09 |
+| v06 | short | 1 | 3 | 24 | 70,8 | 50 | +2 582 | 1,76 | 0,49 |
+| v08 | short | 2 | 3 | 25 | 48,0 | 33,3 | +3 726 | 1,72 | 0,44 |
+| v10 | short | 1,5 | 3 | 25 | 60,0 | 40 | +2 596 | 1,55 | 0,53 |
+
+* Stabilita: 10 instancí z Control Center bez chyb, výsledky 3 běhů identické (deterministické).
+* Shorty se skóre 3 zisková ve všech R, longy ztrátové — ale NQ v tomto úseku silně klesal (~28 180 → ~27 000) a vzorky jsou 24–61 obchodů → **jen orientační**, žádný verdikt ani inverze zatím.
+* Další krok: 20 instancí (varianty 11–20), pak delší období (září → prosinec), pak ES a RTY.

@@ -43,15 +43,28 @@ Indikátor neobchoduje, takže je potřeba definovat vstup a výstup:
 2. Chyby v cizích `@`-souborech = nesoulad verze NT (řeší `tom/fixat.ps1`). Chyby ve vlastním kódu opravit ve forku a nainstalovat znovu.
 3. Ověřit čas `ninjatrader.custom.dll` (musí být čerstvý).
 
-## 5. Market Replay test (tick graf)
-1. Control Center → Strategies: běžící strategie vypnout jen se souhlasem.
-2. Connections: odpojit Live a Simulation, připojit **Playback** → Continue.
-3. New → Chart: instrument (`nq 12-26`, `es 12-26`, `rty 12-26`), **Tick**, hodnota (NQ 500 tick, ES/RTY podle rychlosti trhu 300–500), Days to load 5 → Enter.
-4. Ovladač Playback: Start = nejstarší den replay dat (`db\replay\<instrument>`), End = poslední.
-5. Graf → Indicators: originální indikátor (vizuální kontrola signálů) + **TOMJournal** (Runs = AllRuns).
-6. Graf → Strategies: wrapper ×4 — **long a short vždy zvlášť**: Long 1R, Long 2R, Short 1R, Short 2R (Trade longs / Trade shorts, Journal tag `L1`, `L2`, `S1`, `S2`), Account Playback101, Enabled → OK. Před během `tom/arch.ps1` (odloží starý journal).
-7. Rychlost Max → Play. Průběh hlídat v Control Center → Strategies (Realized) a v panelu TOMJournal.
-8. Po doběhnutí: `tom/rep.ps1` → `TOMJournal\report.txt` / `report.csv` (instrument × směr × R). Pak další instrument.
+## 5. Market Replay test (tick data) — strategie hostované v Control Center
+**Strategie NEpouštět z grafu.** 10 instancí zapnutých najednou na grafu shodilo NT8
+(`ChartControl.OnChanged` → „Destination array was not long enough“, race v UI). Z Control Center běží stabilně.
+
+1. Control Center → Strategies: běžící strategie vypnout jen se souhlasem. Playback101: Edit Account → Initial cash **10 000 000**
+   (jinak marže zabije instance; projeví se po novém připojení Playbacku).
+2. Connections: odpojit Live a Simulation (otevřené pozice zůstanou), připojit **Playback** → Continue.
+   Ovladač Playback: Start/End (např. 04.11.–07.11.). **Přetočení na začátek = odpojit a znovu připojit Playback** (posuvník ani změna data nepřetočí).
+3. Strategies → pravým → New Strategy → TOMGrailTester: Variant 1, Instrument `nq 12-26` (Enter), Type **Tick**, Value 500,
+   Days to load 2, Account Playback101, Enabled **vypnuté** → OK.
+4. Pravým na řádek → Copy Strategy, pak Paste Strategy ×N. U každé kopie Edit Strategy → Variant = 2…N.
+   Varianty: liché = long, sudé = short (long a short se tak testují vždy zvlášť); tag se generuje sám (`v05-L-1R-s3-b0.1-m0.3`).
+5. `tom/arch.ps1` (odloží starý journal). Pak zapínat Enabled **po jednom** (každé zapnutí vyhodí Order Confirmation → OK, ~5 s pauza).
+6. Rychlost Max (šipka nahoru ~15×) → Play. 4 dny NQ při Max ≈ 2 min pro 10 instancí.
+7. Po doběhnutí `tom/rep.ps1` (jen řádky mode=PLAYBACK) → `report.txt` / `report.csv`. Kontrola: Net z reportu = Realized v gridu Strategies.
+   `tom/jq.ps1 -t v05 [-last]` ukáže řádky jedné varianty, `tom/gr.ps1` logy (řádky `TOMJournal realtime/terminated … rows=… open=…`).
+
+### Journal — proč z vlastních exekucí
+`SystemPerformance.AllTrades` je u strategií z Control Center na Playbacku **prázdné** (trades=0, přestože Realized ≠ 0) a `OnPositionUpdate`
+s ním nepomůže. TOMGrailTester proto skládá obchod z `OnExecutionUpdate` (vstupní order „TOM“ → výstupy Stop loss / Profit target /
+Exit on session close), uzavírá i při flat pozici a při přechodu do realtime záznam vynuluje. Obchody otevřené v historické části
+a uzavřené v realtime se do journalu nepočítají (proto se u některých variant liší od Realized o 1 obchod).
 
 ## 6. Vyhodnocení
 Pro každou kombinaci instrument × R:R:
