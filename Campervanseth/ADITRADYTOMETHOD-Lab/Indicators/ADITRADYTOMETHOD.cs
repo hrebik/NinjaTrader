@@ -208,6 +208,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		// ---- Reversal signal / volume patterns / TraderOracle patterns
 		private PEma atrG; private double emaGrail = double.NaN;
 		private Series<double> sTdBull, sTdBear, sUpperBB, sLowerBB, oGrail, oBull, oBear, oRiz;
+		private Series<double> oTramp, oEngulf, oSqueeze, oVol, oRizRev, oRizSetup;   // exported module signals (+1 buy / -1 sell / 0)
 		private Series<bool> sVolUp, sVolDn;
 		private readonly List<GrailTrade> gTrades = new List<GrailTrade>();
 		private readonly List<TpMark> tpMarks = new List<TpMark>();
@@ -298,6 +299,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 				sLN = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sLA = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sTdBull = S(); sTdBear = S(); oGrail = S(); oBull = S(); oBear = S(); oRiz = S();
+				oTramp = S(); oEngulf = S(); oSqueeze = S(); oVol = S(); oRizRev = S(); oRizSetup = S();
 				sUpperBB = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sLowerBB = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sVolUp = B(); sVolDn = B();
@@ -446,6 +448,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 			bool upWick50 = isGreen && Math.Abs(h - c) > Math.Abs(o - c);
 			bool downWick50 = isRed && Math.Abs(l - c) > Math.Abs(o - c);
 
+			oTramp[0] = 0; oEngulf[0] = 0; oSqueeze[0] = 0; oVol[0] = 0; oRizRev[0] = 0; oRizSetup[0] = 0;
 			V4PatternStep(brokeUp, brokeDown, upWick50, downWick50);
 			GrailStep();
 			EmitV4Tags();
@@ -738,6 +741,8 @@ namespace NinjaTrader.NinjaScript.Indicators
 				}
 			}
 			v4TrBuy = trBuy; v4TrSell = trSell;
+			oTramp[0] = trBuy ? 1 : trSell ? -1 : 0;
+			oSqueeze[0] = v4SqBuy ? 1 : v4SqSell ? -1 : 0;
 
 			// ---- engulfing candle at the band
 			bool enBuy = false, enSell = false;
@@ -766,6 +771,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 						enBuy = classicBull && (anywhere || bandBull);
 						enSell = classicBear && (anywhere || bandBear);
 					}
+					oEngulf[0] = enBuy ? 1 : enSell ? -1 : 0;
 					if (enBuy) engulfFlags[cb] = 1;
 					if (enSell) engulfFlags[cb] = 2;
 				}
@@ -901,6 +907,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 				if (double.IsNaN(rsiM) || rsiM > VolRsiOS) up = false;
 			}
 			sVolUp[0] = up; sVolDn[0] = dn;
+			oVol[0] = up ? 1 : dn ? -1 : 0;
 
 			if (up) AddVolMarker(true, up1, up2, up3, up4, rsiM);
 			if (dn) AddVolMarker(false, dn1, dn2, dn3, dn4, rsiM);
@@ -1040,6 +1047,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 					if (rr > 0) revUp = true; else if (rr < 0) revDn = true;
 				}
 			}
+			oRizRev[0] = revUp ? 1 : revDn ? -1 : 0;
 			if (revUp) { Marker rm = AddMarker(cb, true, "▲", cRizRev, 12, MKind.Glyph, "LITTLE RIZZY — target level touched from above, closed back above (reversal up)", Colors.White, false); rm.Price = Low[0] - RizRevOffsetTicks * TickSize; }
 			if (revDn) { Marker rm = AddMarker(cb, false, "▼", cRizRev, 12, MKind.Glyph, "LITTLE RIZZY — target level touched from below, closed back below (reversal down)", Colors.White, false); rm.Price = High[0] + RizRevOffsetTicks * TickSize; }
 			if ((revUp || revDn) && alerts)
@@ -1113,6 +1121,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 					rizWatched.RemoveAt(rizWatched.Count - 1);
 					RizRetire(old);
 				}
+				oRizSetup[0] = dir;
 				rizActive = true; rizDir = dir; rizA1 = a1; rizA1V = a1v; rizA2 = a2; rizA2V = a2v; rizSlope = slope; rizTarget = target;
 				if (alerts) Fire("TOM_RizSetup" + cb, Instr(), "Little Rizzy: " + (dir < 0 ? "bearish" : "bullish") + " setup, target " + Px(target), Px(c), SndRizzy);
 				break;      // one new setup per bar
@@ -2059,6 +2068,12 @@ namespace NinjaTrader.NinjaScript.Indicators
 		[Browsable(false), XmlIgnore] public Series<double> BearScore { get { Update(); return oBear; } }
 		/// <summary>Little Rizzy: +1 active bullish setup, -1 active bearish setup, 0 none</summary>
 		[Browsable(false), XmlIgnore] public Series<double> RizzyState { get { Update(); return oRiz; } }
+		[Browsable(false), XmlIgnore] public Series<double> TrampolineSignal { get { Update(); return oTramp; } }
+		[Browsable(false), XmlIgnore] public Series<double> EngulfSignal { get { Update(); return oEngulf; } }
+		[Browsable(false), XmlIgnore] public Series<double> SqueezeSignal { get { Update(); return oSqueeze; } }
+		[Browsable(false), XmlIgnore] public Series<double> VolPatternSignal { get { Update(); return oVol; } }
+		[Browsable(false), XmlIgnore] public Series<double> RizzyReversalSignal { get { Update(); return oRizRev; } }
+		[Browsable(false), XmlIgnore] public Series<double> RizzySetupSignal { get { Update(); return oRizSetup; } }
 		#endregion
 	}
 }

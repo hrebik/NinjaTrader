@@ -65,6 +65,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				TradeLongs = true;
 				TradeShorts = true;
 				Invert = false;
+				SignalSource = 0;
 				Contracts = 1;
 				StopBuffer = 0.1;
 				MinRisk = 0.3;
@@ -85,8 +86,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 				tom.GrailMinRisk = MinRisk;
 				tom.EnableAlerts = false;
 				tom.ShowCloud = false;
-				tom.ShowRizzy = false;
-				tom.ShowVolPatterns = false;
+				tom.ShowRizzy = SignalSource == 5 || SignalSource == 6;
+				tom.ShowVolPatterns = SignalSource == 4;
+				tom.ShowGrail = SignalSource == 0;
 				tom.ShowEngulf = false;
 				tom.ShowSierraTramp = false;
 				tom.ShowSierraSqueeze = false;
@@ -180,7 +182,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			StepAtr();
 			if (jOpenQty > 0) { jHi = Math.Max(jHi, High[0]); jLo = Math.Min(jLo, Low[0]); }
-			double sig = tom.GrailSignal[0];   // keeps the indicator warm on historical bars
+			double sig = CurrentSignal();   // also keeps the indicator warm on historical bars
 			// Outside the Strategy Analyzer (account "Backtest") do not trade the historical load: positions opened there
 			// get re-submitted at the real-time transition on Playback (OCO reuse rejections, phantom trades).
 			if (State == State.Historical && (Account == null || Account.Name != "Backtest")) return;
@@ -285,16 +287,48 @@ namespace NinjaTrader.NinjaScript.Strategies
 		// Variant grid for multi-instance stress tests: dir (+1 long / -1 short), TargetR, MinScore, StopBuffer, MinRisk.
 		private static readonly double[,] VariantGrid = new double[,]
 		{
-			{ +1, 1,   2, 0.1,  0.3 }, { -1, 1,   2, 0.1,  0.3 }, { +1, 2,   2, 0.1,  0.3 }, { -1, 2,   2, 0.1,  0.3 },   //  1- 4
-			{ +1, 1,   3, 0.1,  0.3 }, { -1, 1,   3, 0.1,  0.3 }, { +1, 2,   3, 0.1,  0.3 }, { -1, 2,   3, 0.1,  0.3 },   //  5- 8
-			{ +1, 1.5, 3, 0.1,  0.3 }, { -1, 1.5, 3, 0.1,  0.3 },                                                         //  9-10
-			{ +1, 1,   3, 0.25, 0.5 }, { -1, 1,   3, 0.25, 0.5 }, { +1, 2,   3, 0.25, 0.5 }, { -1, 2,   3, 0.25, 0.5 },   // 11-14
-			{ +1, 1,   4, 0.1,  0.3 }, { -1, 1,   4, 0.1,  0.3 }, { +1, 2,   4, 0.1,  0.3 }, { -1, 2,   4, 0.1,  0.3 },   // 15-18
-			{ +1, 3,   3, 0.1,  0.3 }, { -1, 3,   3, 0.1,  0.3 },                                                         // 19-20
-			{ +1, 1,   1, 0.1,  0.3 }, { -1, 1,   1, 0.1,  0.3 }, { +1, 2,   1, 0.1,  0.3 }, { -1, 2,   1, 0.1,  0.3 },   // 21-24
-			{ +1, 1,   3, 0.1,  0.6 }, { -1, 1,   3, 0.1,  0.6 }, { +1, 1.5, 3, 0.1,  0.6 }, { -1, 1.5, 3, 0.1,  0.6 },   // 25-28
-			{ +1, 2,   3, 0.1,  0.6 }, { -1, 2,   3, 0.1,  0.6 },                                                         // 29-30
+			{ +1, 1, 2, 0.1, 0.3, 0, 0 }, { -1, 1, 2, 0.1, 0.3, 0, 0 }, { +1, 2, 2, 0.1, 0.3, 0, 0 }, { -1, 2, 2, 0.1, 0.3, 0, 0 },   //  1- 4
+			{ +1, 1, 3, 0.1, 0.3, 0, 0 }, { -1, 1, 3, 0.1, 0.3, 0, 0 }, { +1, 2, 3, 0.1, 0.3, 0, 0 }, { -1, 2, 3, 0.1, 0.3, 0, 0 },   //  5- 8
+			{ +1, 1.5, 3, 0.1, 0.3, 0, 0 }, { -1, 1.5, 3, 0.1, 0.3, 0, 0 },                                                         //  9-10
+			{ +1, 1, 3, 0.25, 0.5, 0, 0 }, { -1, 1, 3, 0.25, 0.5, 0, 0 }, { +1, 2, 3, 0.25, 0.5, 0, 0 }, { -1, 2, 3, 0.25, 0.5, 0, 0 },   // 11-14
+			{ +1, 1, 4, 0.1, 0.3, 0, 0 }, { -1, 1, 4, 0.1, 0.3, 0, 0 }, { +1, 2, 4, 0.1, 0.3, 0, 0 }, { -1, 2, 4, 0.1, 0.3, 0, 0 },   // 15-18
+			{ +1, 3, 3, 0.1, 0.3, 0, 0 }, { -1, 3, 3, 0.1, 0.3, 0, 0 },                                                         // 19-20
+			{ +1, 1, 1, 0.1, 0.3, 0, 0 }, { -1, 1, 1, 0.1, 0.3, 0, 0 }, { +1, 2, 1, 0.1, 0.3, 0, 0 }, { -1, 2, 1, 0.1, 0.3, 0, 0 },   // 21-24
+			{ +1, 1, 3, 0.1, 0.6, 0, 0 }, { -1, 1, 3, 0.1, 0.6, 0, 0 }, { +1, 1.5, 3, 0.1, 0.6, 0, 0 }, { -1, 1.5, 3, 0.1, 0.6, 0, 0 },   // 25-28
+			{ +1, 2, 3, 0.1, 0.6, 0, 0 }, { -1, 2, 3, 0.1, 0.6, 0, 0 },                                                         // 29-30
+					// 31-36: Grail inverted (opposite side, stop/target swapped) of variants 1, 2, 4, 5, 7, 9
+			{ +1, 1,   2, 0.1,  0.3, 0, 1 }, { -1, 1,   2, 0.1,  0.3, 0, 1 }, { -1, 2,   2, 0.1,  0.3, 0, 1 },
+			{ +1, 1,   3, 0.1,  0.3, 0, 1 }, { +1, 2,   3, 0.1,  0.3, 0, 1 }, { +1, 1.5, 3, 0.1,  0.3, 0, 1 },
+			// 37-48: other TO Method modules, 1R, long / short: 1 trampoline, 2 engulfing at band, 3 squeeze dot,
+			//        4 reversal volume pattern, 5 Little Rizzy touch-and-reverse, 6 Little Rizzy new setup
+			{ +1, 1, 0, 0.1, 0.3, 1, 0 }, { -1, 1, 0, 0.1, 0.3, 1, 0 }, { +1, 1, 0, 0.1, 0.3, 2, 0 }, { -1, 1, 0, 0.1, 0.3, 2, 0 },
+			{ +1, 1, 0, 0.1, 0.3, 3, 0 }, { -1, 1, 0, 0.1, 0.3, 3, 0 }, { +1, 1, 0, 0.1, 0.3, 4, 0 }, { -1, 1, 0, 0.1, 0.3, 4, 0 },
+			{ +1, 1, 0, 0.1, 0.3, 5, 0 }, { -1, 1, 0, 0.1, 0.3, 5, 0 }, { +1, 1, 0, 0.1, 0.3, 6, 0 }, { -1, 1, 0, 0.1, 0.3, 6, 0 },
+			// 49-60: the same modules at 2R
+			{ +1, 2, 0, 0.1, 0.3, 1, 0 }, { -1, 2, 0, 0.1, 0.3, 1, 0 }, { +1, 2, 0, 0.1, 0.3, 2, 0 }, { -1, 2, 0, 0.1, 0.3, 2, 0 },
+			{ +1, 2, 0, 0.1, 0.3, 3, 0 }, { -1, 2, 0, 0.1, 0.3, 3, 0 }, { +1, 2, 0, 0.1, 0.3, 4, 0 }, { -1, 2, 0, 0.1, 0.3, 4, 0 },
+			{ +1, 2, 0, 0.1, 0.3, 5, 0 }, { -1, 2, 0, 0.1, 0.3, 5, 0 }, { +1, 2, 0, 0.1, 0.3, 6, 0 }, { -1, 2, 0, 0.1, 0.3, 6, 0 },
 		};
+
+		private static string SourceCode(int src)
+		{
+			switch (src) { case 1: return "TR"; case 2: return "EN"; case 3: return "SQ"; case 4: return "VOL"; case 5: return "RZR"; case 6: return "RZS"; default: return "GR"; }
+		}
+
+		// Signal of the selected module: >0 buy (Grail: score), <0 sell, 0 none.
+		private double CurrentSignal()
+		{
+			switch (SignalSource)
+			{
+				case 1: return tom.TrampolineSignal[0];
+				case 2: return tom.EngulfSignal[0];
+				case 3: return tom.SqueezeSignal[0];
+				case 4: return tom.VolPatternSignal[0];
+				case 5: return tom.RizzyReversalSignal[0];
+				case 6: return tom.RizzySetupSignal[0];
+				default: return tom.GrailSignal[0];
+			}
+		}
 
 		private void ApplyVariant()
 		{
@@ -302,11 +336,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 			int i = Math.Min(Variant, VariantGrid.GetLength(0)) - 1;
 			int dir = (int)VariantGrid[i, 0];
 			TradeLongs = dir > 0; TradeShorts = dir < 0;
-			TargetR = VariantGrid[i, 1]; MinScore = (int)VariantGrid[i, 2];
+			TargetR = VariantGrid[i, 1]; MinScore = Math.Max(1, (int)VariantGrid[i, 2]);
 			StopBuffer = VariantGrid[i, 3]; MinRisk = VariantGrid[i, 4];
+			SignalSource = (int)VariantGrid[i, 5]; Invert = VariantGrid[i, 6] > 0;
 			if (string.IsNullOrEmpty(JournalTag))
-				JournalTag = string.Format(CultureInfo.InvariantCulture, "v{0:00}-{1}-{2:0.#}R-s{3}-b{4:0.##}-m{5:0.##}",
-					i + 1, dir > 0 ? "L" : "S", TargetR, MinScore, StopBuffer, MinRisk) + (Invert ? "-INV" : "");
+				JournalTag = SignalSource == 0
+					? string.Format(CultureInfo.InvariantCulture, "v{0:00}-{1}-{2:0.#}R-s{3}-b{4:0.##}-m{5:0.##}",
+						i + 1, dir > 0 ? "L" : "S", TargetR, MinScore, StopBuffer, MinRisk) + (Invert ? "-INV" : "")
+					: string.Format(CultureInfo.InvariantCulture, "v{0:00}-{1}-{2}-{3:0.#}R-b{4:0.##}-m{5:0.##}",
+						i + 1, SourceCode(SignalSource), dir > 0 ? "L" : "S", TargetR, StopBuffer, MinRisk) + (Invert ? "-INV" : "");
 		}
 
 		private static string Q(string s) { return "\"" + (s ?? "").Replace("\"", "\"\"") + "\""; }
@@ -356,7 +394,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		#region Properties
 		[NinjaScriptProperty, Range(0, 99)]
-		[Display(Name = "Variant (0 = manual, 1-30 = preset grid)", Order = 0, GroupName = "1. Test")]
+		[Display(Name = "Variant (0 = manual, 1-60 = preset grid)", Order = 0, GroupName = "1. Test")]
 		public int Variant { get; set; }
 
 		[NinjaScriptProperty, Range(0.25, 10)]
@@ -374,6 +412,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 		[NinjaScriptProperty]
 		[Display(Name = "Trade shorts", Order = 4, GroupName = "1. Test")]
 		public bool TradeShorts { get; set; }
+
+		[NinjaScriptProperty, Range(0, 6)]
+		[Display(Name = "Signal source (0 Grail, 1 Trampoline, 2 Engulfing, 3 Squeeze, 4 Volume pattern, 5 Rizzy reversal, 6 Rizzy setup)", Order = 10, GroupName = "1. Test")]
+		public int SignalSource { get; set; }
 
 		[NinjaScriptProperty]
 		[Display(Name = "Invert (trade the opposite side, stop/target distances swapped)", Order = 9, GroupName = "1. Test")]
