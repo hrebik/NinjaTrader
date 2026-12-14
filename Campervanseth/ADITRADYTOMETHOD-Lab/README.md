@@ -144,14 +144,23 @@ Komunitní alternativy (ovládají TradingView Desktop přes CDP, ukazují i equ
 Pozor na souběh: na Omenu pracuje agent (Codex) v TradingView na layoutu „QGS Backtest NQ“ přes stejný účet. Desktop bridge
 by s ním soupeřil o stejné okno/layout. Oficiální MCP běží na serveru TradingView a layout nemění.
 
-## 6. Stav a známé problémy (13. 12. 2026, večer)
+## 6. Stav a známé problémy (14. 12. 2026)
 
 * Omen: NT 8.1.8.4 **bez updatu**; kompilace prošla po náhradě `@` souborů z 8.1.6 (`tom/fixat.ps1`, záloha `Documents\NinjaTrader 8\at-backup-20261213-172417`).
 * **Strategie z grafu = pád NT** při 10 instancích (race v `ChartControl`). Spouštět z Control Center → Strategies (viz PROCESS.md §5).
 * Playback101 má Initial cash 10 M (5 k nestačilo na marži 10 instancí).
 * Journal z `SystemPerformance` na Playbacku nefunguje → recorder z vlastních exekucí (commit 09ef296). Ověřeno: Net v reportu = Realized v NT
   u 6/10 variant na cent, u zbylých rozdíl jen o obchod přenesený z historické části.
-* Replay data NQ 12-26 mají mezeru cca 04.11. 06:00 – 05.11. 22:00 → test „04.–07.11.“ reálně pokrývá ~1,5 obchodního dne.
+* Replay data NQ 12-26 měla mezery (nahrávání běží jen když je NT zapnutý) → 14. 12. doplněno: Simulation připojení + Tools → Historical Data →
+  Get Market Replay data, den po dni 15.09.–11.12. (vyžaduje dočasně vypnout *Settings → Market data → Enable market recording for playback*;
+  po stažení zase zapnuto). Částečné dny se stažením přepíšou celým dnem. NQ 12-26 je teď kompletní 15.09.–13.12.
+* Na historických barech se mimo Strategy Analyzer neobchoduje (commit 9f51e03) – jinak OCO reuse / fantomové obchody při přechodu do realtime.
+* Stop/target jako ticky od fillu, bez úprav po fillu (commit 451895e); re-entry ne na stejném baru ani při živých příkazech;
+  `RealtimeErrorHandling.IgnoreAllErrors` + odmítnutý příkaz → „Reject flat“. Na Max rychlosti s 10 instancemi NT pořád občas vyhodí
+  dialog „OCO ID cannot be reused“ / „stop na špatné straně trhu“, ale journal dlouhého běhu nemá ani jeden „Reject flat“ exit
+  (jen Profit target / Stop loss / Exit on session close) → výsledky nejsou zkreslené.
+* Volba **Invert** (commit f4c6019): obrácená strana, vzdálenosti stopu a targetu prohozené, tag `-INV`, target_r v journalu = 1/R.
+  Ještě nenasazeno na Omenu.
 * Druhé PC (`desktop-s10go5p`) má omylem nainstalované 3 soubory z prvního pokusu (neškodné).
 
 ## 7. Výsledky
@@ -174,3 +183,32 @@ by s ním soupeřil o stejné okno/layout. Oficiální MCP běží na serveru Tr
 * Stabilita: 10 instancí z Control Center bez chyb, výsledky 3 běhů identické (deterministické).
 * Shorty se skóre 3 zisková ve všech R, longy ztrátové — ale NQ v tomto úseku silně klesal (~28 180 → ~27 000) a vzorky jsou 24–61 obchodů → **jen orientační**, žádný verdikt ani inverze zatím.
 * Další krok: 20 instancí (varianty 11–20), pak delší období (září → prosinec), pak ES a RTY.
+
+### Dlouhý běh — NQ 12-26, 500 tick, Playback 15.09.–13.12.2026 (kompletní replay data), 10 instancí, net po komisích
+
+19 172 obchodů; exity jen Profit target / Stop loss / Exit on session close (žádný „Reject flat“). Běh trval ~9 h na rychlosti Max.
+
+| Var | Směr | R | Skóre | Obchody | Win % | BE % | Net USD | Fees | PF | Avg R | MaxDD | MFE R | MAE R | InvNet* |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| v01 | long | 1 | 2 | 2 911 | 46,8 | 50 | −60 562 | 16 767 | 0,81 | −0,078 | 63 058 | 0,53 | 0,61 | +27 028 |
+| v03 | long | 2 | 2 | 2 903 | 31,4 | 33,3 | −52 501 | 16 721 | 0,87 | −0,080 | 56 453 | 0,84 | 0,80 | +19 059 |
+| v05 | long | 1 | 3 | 1 336 | 44,5 | 50 | −42 535 | 7 695 | 0,74 | −0,117 | 46 104 | 0,54 | 0,64 | +27 145 |
+| v07 | long | 2 | 3 | 1 331 | 29,7 | 33,3 | −48 262 | 7 667 | 0,77 | −0,126 | 52 778 | 0,83 | 0,81 | +32 928 |
+| v09 | long | 1,5 | 3 | 1 332 | 34,7 | 40 | −57 147 | 7 672 | 0,71 | −0,144 | 61 205 | 0,69 | 0,75 | +41 803 |
+| v02 | short | 1 | 2 | 2 778 | 45,1 | 50 | −63 931 | 16 001 | 0,79 | −0,112 | 66 473 | 0,52 | 0,63 | +31 929 |
+| v04 | short | 2 | 2 | 2 770 | 29,7 | 33,3 | −77 435 | 15 955 | 0,80 | −0,132 | 80 349 | 0,82 | 0,81 | +45 525 |
+| v06 | short | 1 | 3 | 1 271 | 47,4 | 50 | −19 736 | 7 321 | 0,87 | −0,066 | 19 897 | 0,56 | 0,62 | +5 094 |
+| v08 | short | 2 | 3 | 1 270 | 30,2 | 33,3 | −40 500 | 7 315 | 0,80 | −0,117 | 43 409 | 0,88 | 0,80 | +25 870 |
+| v10 | short | 1,5 | 3 | 1 270 | 38,2 | 40 | −21 000 | 7 315 | 0,88 | −0,065 | 24 634 | 0,74 | 0,72 | +6 370 |
+
+\* InvNet = odhad obrácené varianty: −Net − 2 × Fees (hrubý P&L změní znaménko, komise zůstanou). Optimistický – obrácený stop leží tam,
+kde byl limitní target, takže v reálu bude mít skluz. **Nutno ověřit reálným během s Invert=true.**
+
+Závěr:
+* **Všech 10 variant ztrátových**, long i short, všechny R. Win rate je u každé varianty 2–5 p. b. pod break-evenem → signál Grail na NQ
+  500 tick v tomto období nemá hranu ve směru signálu. Krátký test (1,5 dne) byl šum.
+* MFE ≈ MAE (cena jde v průměru stejně daleko pro i proti) a jen 0,2–0,3 % obchodů dojde na 2R, když je target 1R → trailing/větší target nepomůže.
+* Kandidáti na inverzi (podle odhadu): v04 (short 2R s2), v09 (long 1,5R s3), v07 (long 2R s3), v02 (short 1R s2), v01/v05 (long 1R).
+  v06 a v10 jsou blízko nuly i po inverzi → vyřadit.
+* Další krok: reálný Playback běh inverzí (Invert=true) pro v01, v02, v04, v05, v07, v09 + kontrolní neinvertované v04/v09
+  na stejném období; pak ES a RTY (předtím stáhnout jejich replay data stejným postupem).

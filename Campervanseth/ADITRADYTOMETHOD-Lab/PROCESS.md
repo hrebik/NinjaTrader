@@ -56,9 +56,20 @@ Indikátor neobchoduje, takže je potřeba definovat vstup a výstup:
 4. Pravým na řádek → Copy Strategy, pak Paste Strategy ×N. U každé kopie Edit Strategy → Variant = 2…N.
    Varianty: liché = long, sudé = short (long a short se tak testují vždy zvlášť); tag se generuje sám (`v05-L-1R-s3-b0.1-m0.3`).
 5. `tom/arch.ps1` (odloží starý journal). Pak zapínat Enabled **po jednom** (každé zapnutí vyhodí Order Confirmation → OK, ~5 s pauza).
-6. Rychlost Max (šipka nahoru ~15×) → Play. 4 dny NQ při Max ≈ 2 min pro 10 instancí.
+6. Rychlost Max (šipka nahoru ~15×) → Play. 4 dny NQ při Max ≈ 2 min pro 10 instancí; 3 měsíce (15.09.–13.12.) ≈ 9 h
+   (zpomaluje s počtem obchodů a otevřenými chybovými dialogy). Chybové dialogy NT (OCO reuse, stop na špatné straně trhu) přehrávání
+   nezastaví; průběžně zavírat OK. Kontrola zkreslení: `tom/ex.ps1` (rozpad exitů — nesmí být „Reject flat“ ve větším počtu).
 7. Po doběhnutí `tom/rep.ps1` (jen řádky mode=PLAYBACK) → `report.txt` / `report.csv`. Kontrola: Net z reportu = Realized v gridu Strategies.
    `tom/jq.ps1 -t v05 [-last]` ukáže řádky jedné varianty, `tom/gr.ps1` logy (řádky `TOMJournal realtime/terminated … rows=… open=…`).
+
+### Replay data — doplnění mezer (před každým delším testem)
+NT nahrává replay jen když běží; nahrané dny bývají částečné. Kontrola: Tools → Historical Data → Loaded → Market Replay → instrument
+(sloupce Begin/End; plný den = 6:00 → 5:59:59 další den, v pátek do ~23:00). Doplnění:
+1. Odpojit Playback, připojit **Simulation** (stačí; Live netřeba).
+2. Tools → Settings → Market data → odškrtnout *Enable market recording for playback* → Enter (OK je mimo obrazovku CRD). Jinak stažení odmítne.
+3. Tools → Historical Data → Get Market Replay data: Instrument (`NQ 12-26` + Enter), Date (dvojklik, Ctrl+A, `dd.mm.rrrr`, Tab) → Download.
+   ~10–15 s na den; během stahování je formulář zašedlý a další zadání se ignoruje → na konci znovu zkontrolovat seznam dnů. Částečný den se přepíše.
+4. Nahrávání zase zapnout, Simulation odpojit, Playback připojit.
 
 ### Journal — proč z vlastních exekucí
 `SystemPerformance.AllTrades` je u strategií z Control Center na Playbacku **prázdné** (trades=0, přestože Realized ≠ 0) a `OnPositionUpdate`
