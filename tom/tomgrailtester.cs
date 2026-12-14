@@ -31,7 +31,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private double sigClose, sigStop, sigAtr;
 		private DateTime sigTime;
 		private double tradeStop, tradeTarget, tradeEntry;
-		private int sigRiskTicks;
+		private int sigRiskTicks, sigTgtTicks;
 		private int entryBar = -1;
 		private string runId;
 
@@ -64,6 +64,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				MinScore = 3;
 				TradeLongs = true;
 				TradeShorts = true;
+				Invert = false;
 				Contracts = 1;
 				StopBuffer = 0.1;
 				MinRisk = 0.3;
@@ -213,11 +214,20 @@ namespace NinjaTrader.NinjaScript.Strategies
 			// Stop and target in ticks from the actual fill: exact 1:TargetR from the fill, never on the wrong side of
 			// the market, and no order modification after the fill (that caused OCO-reuse / stop-above-market rejects).
 			int riskTicks = Math.Max(1, (int)Math.Round(risk / TickSize));
-			sigRiskTicks = riskTicks;
+			int tgtTicks = Math.Max(1, (int)Math.Round(TargetR * riskTicks));
+			int tradeDir = dir;
+			if (Invert)
+			{
+				// Inverted test: opposite side, the signal's target distance becomes the stop and its stop distance the target.
+				tradeDir = -dir; int t = riskTicks; riskTicks = tgtTicks; tgtTicks = t;
+				sigStop = Instrument.MasterInstrument.RoundToTickSize(c - tradeDir * riskTicks * TickSize);
+				tgt = Instrument.MasterInstrument.RoundToTickSize(c + tradeDir * tgtTicks * TickSize);
+			}
+			sigRiskTicks = riskTicks; sigTgtTicks = tgtTicks; sigDir = tradeDir;
 			SetStopLoss("TOM", CalculationMode.Ticks, riskTicks, false);
-			SetProfitTarget("TOM", CalculationMode.Ticks, Math.Max(1, (int)Math.Round(TargetR * riskTicks)));
+			SetProfitTarget("TOM", CalculationMode.Ticks, tgtTicks);
 			tradeStop = sigStop; tradeTarget = tgt; tradeEntry = c;
-			if (dir > 0) EnterLong(Contracts, "TOM"); else EnterShort(Contracts, "TOM");
+			if (tradeDir > 0) EnterLong(Contracts, "TOM"); else EnterShort(Contracts, "TOM");
 		}
 
 		protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
@@ -232,7 +242,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			tradeEntry = fill; entryBar = CurrentBar;
 			sigStop = fill - dir * risk;
 			tradeStop = sigStop;
-			tradeTarget = fill + dir * Math.Max(1, Math.Round(TargetR * sigRiskTicks)) * TickSize;
+			tradeTarget = fill + dir * sigTgtTicks * TickSize;
 		}
 
 		protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
@@ -296,7 +306,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			StopBuffer = VariantGrid[i, 3]; MinRisk = VariantGrid[i, 4];
 			if (string.IsNullOrEmpty(JournalTag))
 				JournalTag = string.Format(CultureInfo.InvariantCulture, "v{0:00}-{1}-{2:0.#}R-s{3}-b{4:0.##}-m{5:0.##}",
-					i + 1, dir > 0 ? "L" : "S", TargetR, MinScore, StopBuffer, MinRisk);
+					i + 1, dir > 0 ? "L" : "S", TargetR, MinScore, StopBuffer, MinRisk) + (Invert ? "-INV" : "");
 		}
 
 		private static string Q(string s) { return "\"" + (s ?? "").Replace("\"", "\"\"") + "\""; }
@@ -328,7 +338,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 					: acct.StartsWith("Sim", StringComparison.OrdinalIgnoreCase) ? "SIM" : "LIVE";
 				string bars = BarsPeriod.Value + " " + BarsPeriod.BarsPeriodType;
 				string line = string.Join(",", new[] {
-					runId, "strategy", mode, Q(acct), Q(Name), Q(Instrument.FullName), Q(bars), F(TargetR, "0.##"), MinScore.ToString(CultureInfo.InvariantCulture), Q(JournalTag),
+					runId, "strategy", mode, Q(acct), Q(Name), Q(Instrument.FullName), Q(bars), F(Invert && TargetR > 0 ? 1.0 / TargetR : TargetR, "0.##"), MinScore.ToString(CultureInfo.InvariantCulture), Q(JournalTag),
 					jDir > 0 ? "long" : "short", qty.ToString(CultureInfo.InvariantCulture), sigScore.ToString(CultureInfo.InvariantCulture),
 					sigTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), jEntryTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
 					jExitTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), F((jExitTime - jEntryTime).TotalMinutes, "0.0"),
@@ -364,6 +374,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 		[NinjaScriptProperty]
 		[Display(Name = "Trade shorts", Order = 4, GroupName = "1. Test")]
 		public bool TradeShorts { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "Invert (trade the opposite side, stop/target distances swapped)", Order = 9, GroupName = "1. Test")]
+		public bool Invert { get; set; }
 
 		[NinjaScriptProperty, Range(1, 100)]
 		[Display(Name = "Contracts", Order = 5, GroupName = "1. Test")]
