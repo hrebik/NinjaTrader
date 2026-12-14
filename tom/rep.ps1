@@ -23,6 +23,8 @@ $out = foreach ($g in ($rows | Group-Object instrument, tag, target_r, side)) {
     Trades = $n; WinRate = if ($n) { [math]::Round(100.0 * $w / $n, 1) } else { 0 }
     BreakEven = if ([double]::Parse($t[0].target_r, $inv) -gt 0) { [math]::Round(100.0 / (1 + [double]::Parse($t[0].target_r, $inv)), 1) } else { '' }
     Net = [math]::Round(($pnl | Measure-Object -Sum).Sum, 2)
+    # inverted (opposite side, same bracket levels swapped): gross flips sign, fees stay -> InvNet = -Net - 2*fees
+    Fees = [math]::Round(($t | ForEach-Object { if ($_.fees_usd -ne '') { [double]::Parse($_.fees_usd, $inv) } else { 0 } } | Measure-Object -Sum).Sum, 2)
     PF = if ($gl -gt 0) { [math]::Round($gp / $gl, 2) } else { '' }
     AvgR = if ($rs) { [math]::Round(($rs | Measure-Object -Average).Average, 3) } else { '' }
     MaxDD = [math]::Round($dd, 2); MaxLossStreak = $mls
@@ -35,5 +37,6 @@ $out = foreach ($g in ($rows | Group-Object instrument, tag, target_r, side)) {
     From = $t[0].entry_time; To = $t[-1].exit_time
   }
 }
-$out | Sort-Object Instrument, Side, R | Format-Table Tag, Side, R, Trades, WinRate, Net, PF, AvgR, MaxDD, MFE_R, MAE_R, 'MFE>=1R%', 'MFE>=2R%', 'LoserMFE>=1R%', 'WinnerMAE>=0.5R%' -AutoSize | Out-String -Width 260 | Tee-Object -FilePath (Join-Path $d 'report.txt')
+foreach ($o in $out) { $o | Add-Member InvNet ([math]::Round(-$o.Net - 2 * $o.Fees, 2)) }
+$out | Sort-Object Instrument, Side, R | Format-Table Tag, Side, R, Trades, WinRate, Net, Fees, InvNet, PF, AvgR, MaxDD, MFE_R, MAE_R, 'MFE>=1R%', 'MFE>=2R%', 'LoserMFE>=1R%', 'WinnerMAE>=0.5R%' -AutoSize | Out-String -Width 260 | Tee-Object -FilePath (Join-Path $d 'report.txt')
 $out | Export-Csv (Join-Path $d 'report.csv') -NoTypeInformation
