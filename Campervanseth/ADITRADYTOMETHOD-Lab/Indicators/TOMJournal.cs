@@ -1,4 +1,4 @@
-// TOMJournal — standalone trading journal for the ADITRADYTOMETHOD module, modelled on the Nemesis /
+﻿// TOMJournal — standalone trading journal for the ADITRADYTOMETHOD module, modelled on the Nemesis /
 // BookDepthIQ journal (JournalAnalytics + JournalWindow): fee-inclusive round trips, net P&L, win rate,
 // profit factor, expectancy, max drawdown, streaks, per-trade Sharpe / Sortino (>= 20 trades), average
 // duration, P&L by instrument / setup (score) / target R, cumulative P&L curve with drawdown shading.
@@ -105,7 +105,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 			{
 				tom = ADITRADYTOMETHOD();
 				tom.EnableAlerts = false; tom.ShowCloud = false; tom.ShowRizzy = false; tom.ShowVolPatterns = false;
-				tom.ShowEngulf = false; tom.ShowSierraTramp = false; tom.ShowSierraSqueeze = false;
+				tom.ShowEngulf = false; tom.ShowSierraTramp = false; tom.ShowSierraSqueeze = false; tom.ShowZScore = false;
 				Reload(true);
 			}
 			else if (State == State.Realtime)

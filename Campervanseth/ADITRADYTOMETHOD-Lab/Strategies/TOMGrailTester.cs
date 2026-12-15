@@ -1,4 +1,4 @@
-// TOMGrailTester — test harness for the ADITRADYTOMETHOD "Reversal Grail" signal.
+﻿// TOMGrailTester — test harness for the ADITRADYTOMETHOD "Reversal Grail" signal.
 // Enters on the indicator's GrailSignal (market order on the next bar), stop = the indicator's own
 // stop (signal-bar low/high -/+ StopBuffer*ATR, at least MinRisk*ATR), target = TargetR x the real risk
 // measured from the actual fill. One position at a time; no reversals, no time exit unless MaxBarsInTrade > 0.
@@ -92,6 +92,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				tom.ShowEngulf = false;
 				tom.ShowSierraTramp = false;
 				tom.ShowSierraSqueeze = false;
+				tom.ShowZScore = SignalSource == 7;
 				runId = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 				jRows = 0; jOpenQty = 0;
 			}
@@ -312,7 +313,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		private static string SourceCode(int src)
 		{
-			switch (src) { case 1: return "TR"; case 2: return "EN"; case 3: return "SQ"; case 4: return "VOL"; case 5: return "RZR"; case 6: return "RZS"; default: return "GR"; }
+			switch (src) { case 1: return "TR"; case 2: return "EN"; case 3: return "SQ"; case 4: return "VOL"; case 5: return "RZR"; case 6: return "RZS"; case 7: return "ZR"; default: return "GR"; }
 		}
 
 		// Signal of the selected module: >0 buy (Grail: score), <0 sell, 0 none.
@@ -326,6 +327,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				case 4: return tom.VolPatternSignal[0];
 				case 5: return tom.RizzyReversalSignal[0];
 				case 6: return tom.RizzySetupSignal[0];
+				case 7: return tom.ZReEntry[0];
 				default: return tom.GrailSignal[0];
 			}
 		}
@@ -413,8 +415,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 		[Display(Name = "Trade shorts", Order = 4, GroupName = "1. Test")]
 		public bool TradeShorts { get; set; }
 
-		[NinjaScriptProperty, Range(0, 6)]
-		[Display(Name = "Signal source (0 Grail, 1 Trampoline, 2 Engulfing, 3 Squeeze, 4 Volume pattern, 5 Rizzy reversal, 6 Rizzy setup)", Order = 10, GroupName = "1. Test")]
+		[NinjaScriptProperty, Range(0, 7)]
+		[Display(Name = "Signal source (0 Grail, 1 Trampoline, 2 Engulfing, 3 Squeeze, 4 Volume pattern, 5 Rizzy reversal, 6 Rizzy setup, 7 Z-Score re-entry)", Order = 10, GroupName = "1. Test")]
 		public int SignalSource { get; set; }
 
 		[NinjaScriptProperty]

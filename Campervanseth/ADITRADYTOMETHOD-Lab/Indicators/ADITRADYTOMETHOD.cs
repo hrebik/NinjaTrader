@@ -1,7 +1,7 @@
-// ADITRADYTOMETHOD - NinjaTrader 8 port of the Sierra Chart study "TO Method v4" (build 6).
+﻿// ADITRADYTOMETHOD - NinjaTrader 8 port of the Sierra Chart study "TraderOracle Method z4.1" (build 1, Oct 5 2026).
 // Contains only what the Sierra study contains: the scored REVERSAL signal (BUY / SELL / BUY+ / SELL+) with stop / target
 // tracking, the TraderOracle trampoline, engulfing-at-band and squeeze dots, the Resistance Cloud (Nadaraya-Watson envelope),
-// LITTLE RIZZY measured-move targets, the REVERSAL VOLUME PATTERNS, alerts 1-10, outer Bollinger alert bands and 30 colour themes.
+// LITTLE RIZZY measured-move targets, the REVERSAL VOLUME PATTERNS, the Z-SCORE RE-ENTRY arrows (trapped / delta markers need volumetric bars), alerts 1-10, outer Bollinger alert bands and 30 colour themes.
 // Evaluates on bar close only: Sierra's forming-bar evaluation, live target-before-stop and intrabar touch blink do not exist here
 // (a bar that holds both the stop and the target counts as a stop).
 // Original concept: TraderOracle (Mozilla Public License 2.0). Rendering approach follows ADITRADYNEWNEBULA.
@@ -100,8 +100,6 @@ namespace NinjaTrader.NinjaScript.Indicators
 		#region Constants
 		private const int rsiLen = 14, bbLen = 20;
 		private const double bbMult = 2.0;
-		private const int waeFast = 20, waeSlow = 40;       // Waddah Explosion trend value (Little Rizzy break tag), standard LazyBear settings
-		private const double waeSens = 150.0;
 		#endregion
 
 		#region Helper types
@@ -197,8 +195,8 @@ namespace NinjaTrader.NinjaScript.Indicators
 		#region Fields
 		private readonly object sync = new object();
 
-		private PEma rsiUp, rsiDn, eFast, eSlow, kAtr;
-		private Series<double> sMacd, sYhC, sYhH, sYhL, sRange;
+		private PEma rsiUp, rsiDn, kAtr;
+		private Series<double> sYhC, sYhH, sYhL, sRange, sRizSetupC;
 		private Series<double> sUN, sUA, sLN, sLA;                  // Resistance Cloud: upper near / avg, lower near / avg
 		private double[] kernelW; private double kernelWSum; private int firstCloudBar = -1;
 
@@ -208,7 +206,6 @@ namespace NinjaTrader.NinjaScript.Indicators
 		// ---- Reversal signal / volume patterns / TraderOracle patterns
 		private PEma atrG; private double emaGrail = double.NaN;
 		private Series<double> sTdBull, sTdBear, sUpperBB, sLowerBB, oGrail, oBull, oBear, oRiz;
-		private Series<double> oTramp, oEngulf, oSqueeze, oVol, oRizRev, oRizSetup;   // exported module signals (+1 buy / -1 sell / 0)
 		private Series<bool> sVolUp, sVolDn;
 		private readonly List<GrailTrade> gTrades = new List<GrailTrade>();
 		private readonly List<TpMark> tpMarks = new List<TpMark>();
@@ -233,13 +230,14 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private D2D.StrokeStyle dotStyle, dashStyle;
 		private readonly List<HoverItem> hoverItems = new List<HoverItem>();
 		private string hoverTip; private DX.Vector2 hoverPt; private bool mouseHooked;
+		private int zOutSig, zOutTrap, zOutDelta, rizRevOut, rizSetupOut;   // rizSetupOut: compat export for TOMGrailTester   // per-bar values for the strategy plots
 		#endregion
 
 		protected override void OnStateChange()
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = "TO Method v4 (Sierra Chart port): scored reversal signal, Little Rizzy, volume patterns, resistance cloud, TraderOracle trampoline / engulfing / squeeze dots, 30 colour themes.";
+				Description = "TO Method z4.1 (Sierra Chart port): scored reversal signal, Little Rizzy, volume patterns, Z-score re-entry, resistance cloud, TraderOracle trampoline / engulfing / squeeze dots, 30 colour themes.";
 				Name = "ADITRADYTOMETHOD";
 				Calculate = Calculate.OnBarClose;
 				IsOverlay = true;
@@ -249,6 +247,9 @@ namespace NinjaTrader.NinjaScript.Indicators
 				IsSuspendedWhileInactive = true;
 				ScaleJustification = ScaleJustification.Right;
 				BarsRequiredToPlot = 0;
+				IsAutoScale = false;   // hidden plots for strategies must not affect the price scale
+				foreach (string pn in new[] { "GrailSignal","BullScore","BearScore","GrailStop","GrailTarget","Trampoline","Engulfing","Squeeze","VolPattern","ZReEntry","ZTrapped","ZDelta","RizzyState","RizzyTarget","RizzyReversal","CloudUpperNear","CloudUpperAvg","CloudLowerNear","CloudLowerAvg","BBUpper","BBLower" })
+					AddPlot(Brushes.Transparent, pn);
 
 				ColorTheme = ADITRADYTOMTheme.T01_ClassicNeon_dark;
 				GrailBuyBrush = TomFrozenBrush(Color.FromRgb(0, 230, 255));
@@ -266,7 +267,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 				GrailAlert4Band = ADITRADYTOMAlert4Band.AlertBollinger; GrailBandOnClose = false; GrailOpenEqTicks = 0;
 				GrailTagOffsetAtr = 0.3; GrailPinStem = false; GrailPinStemLen = 1.0; GrailGlow = true; ShowOpenEqMarks = true;
 
-				ShowSierraTramp = true; V4TrampMode = ADITRADYTOMTrampBand.AsTraderOracle; V4TrampRsiHigh = 80; V4TrampRsiLow = 20;
+				ShowSierraTramp = true; V4TrampMode = ADITRADYTOMTrampBand.RequireBandTouch; V4TrampRsiHigh = 80; V4TrampRsiLow = 20;
 				ShowEngulf = true; EngulfRule = ADITRADYTOMEngulfRule.OlympusEngulfingBB; EngulfSkipDoji = true;
 				ShowSierraSqueeze = false; SqueezeDotTicks = 2; ShowAlertBands = true;
 
@@ -275,6 +276,10 @@ namespace NinjaTrader.NinjaScript.Indicators
 				RizNumPrev = 0; RizExtendPrev = true; RizReversals = true; RizReversalWindow = 2; RizRequireColor = false; RizBreakTicks = 0;
 				RizShowLabels = false; RizAlerts = false; RizTouchAlert = true; RizBlinkMs = 250; RizCollapsePct = 20; RizBrokenPct = 50;
 				RizRevOffsetTicks = 3; RizTouchedWidth = 11; RizApproachWidth = 11; RizBaseWidth = 2; RizBrokenWidth = 3; RizZonePct = 50; RizFarFadePct = 50;
+
+				ShowZScore = true; ZWindow = 80; ZPeriodShort = 50; ZPeriodMedium = 100; ZPeriodLong = 200; ZWeightShort = 1.0; ZWeightMedium = 1.0; ZWeightLong = 1.0;
+				ZArrowOffsetTicks = 2; ZShowTrapped = true; ZTrappedOffsetTicks = 20; ZShowDelta = true; ZDeltaOffsetTicks = 30; ZMarkerCooldown = 0;
+				ZAlertDir = ADITRADYTOMDirection.Both; SndZ = "";
 
 				EnableAlerts = true; AlertSound = "Alert2.wav";
 				GrailAlertSignalDir = ADITRADYTOMDirection.Both; GrailAlertTargetDir = ADITRADYTOMDirection.Both;
@@ -292,14 +297,16 @@ namespace NinjaTrader.NinjaScript.Indicators
 			{
 				InitColors();
 				InitState();
+				zVolBars = Bars != null && Bars.BarsSeries != null ? Bars.BarsSeries.BarsType as NinjaTrader.NinjaScript.BarsTypes.VolumetricBarsType : null;
+				if (zVolBars == null && ShowZScore && (ZShowTrapped || ZShowDelta))
+					Log("ADITRADYTOMETHOD: Z-Score trapped / delta markers need volumetric bars (Order Flow+ bid/ask volume). Re-entry arrows still work; the gate markers are off on this chart.", LogLevel.Warning);
 
-				sMacd = S(); sYhC = S(); sYhH = S(); sYhL = S(); sRange = S();
+				sYhC = S(); sYhH = S(); sYhL = S(); sRange = S(); sRizSetupC = S();
 				sUN = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sUA = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sLN = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sLA = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sTdBull = S(); sTdBear = S(); oGrail = S(); oBull = S(); oBear = S(); oRiz = S();
-				oTramp = S(); oEngulf = S(); oSqueeze = S(); oVol = S(); oRizRev = S(); oRizSetup = S();
 				sUpperBB = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sLowerBB = new Series<double>(this, MaximumBarsLookBack.Infinite);
 				sVolUp = B(); sVolDn = B();
@@ -338,7 +345,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private void InitState()
 		{
 			rsiUp = new PEma(rsiLen, true); rsiDn = new PEma(rsiLen, true);
-			eFast = new PEma(waeFast); eSlow = new PEma(waeSlow); kAtr = new PEma(KernelAtrLength, true);
+			kAtr = new PEma(KernelAtrLength, true);
 
 			// Rational quadratic kernel weights: the kernel averages KernelStart + 2 bars (as the library's loop is written)
 			int n = KernelStart + 2;
@@ -354,6 +361,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 			atrG = new PEma(14, true); emaGrail = double.NaN; gTrades.Clear(); tpMarks.Clear();
 			lastGrailBuy = lastGrailSell = -1000000;
 			engulfFlags.Clear(); sqState = 0; gPendBuy = gPendSell = null; gAtrNow = double.NaN; v4TrBuy = v4TrSell = v4SqBuy = v4SqSell = false;
+			ZReset();
 			rizWatched.Clear(); rizRetired.Clear(); rizActive = false; rizDir = 0; rizSetupId = 0;
 			lastHighIdx = prevHighIdx = lastLowIdx = prevLowIdx = -1;
 		}
@@ -417,11 +425,6 @@ namespace NinjaTrader.NinjaScript.Indicators
 
 			sRange[0] = h - l;   // volume pattern #4 (average bar range)
 
-			// Waddah Explosion trend value (Little Rizzy break tag)
-			double macd = eFast.Next(c) - eSlow.Next(c);
-			sMacd[0] = macd;
-			double t1 = cb > 0 ? (macd - sMacd[1]) * waeSens : double.NaN;
-
 			// Resistance Cloud: Nadaraya-Watson rational quadratic envelope (non-repainting)
 			double yC = double.NaN, yH = double.NaN, yL = double.NaN;
 			if (cb >= KernelStart + 1)
@@ -448,13 +451,211 @@ namespace NinjaTrader.NinjaScript.Indicators
 			bool upWick50 = isGreen && Math.Abs(h - c) > Math.Abs(o - c);
 			bool downWick50 = isRed && Math.Abs(l - c) > Math.Abs(o - c);
 
-			oTramp[0] = 0; oEngulf[0] = 0; oSqueeze[0] = 0; oVol[0] = 0; oRizRev[0] = 0; oRizSetup[0] = 0;
 			V4PatternStep(brokeUp, brokeDown, upWick50, downWick50);
 			GrailStep();
 			EmitV4Tags();
 			VolStep(rsiM);
-			RizzyStep(t1);
+			RizzyStep();
+			ZScoreStep();
+			PublishPlots();
 		}
+
+		// Hidden plots for strategies / Strategy Builder: signals +1 buy / -1 sell / 0 none (GrailSignal = +/- score), levels are prices (0 or empty when none).
+		private void PlotOut(int k, double v) { if (double.IsNaN(v) || double.IsInfinity(v)) Values[k].Reset(); else Values[k][0] = v; }
+		private void PublishPlots()
+		{
+			int ef; GrailPend gp = gPendBuy ?? gPendSell;
+			PlotOut(0, oGrail[0]); PlotOut(1, oBull[0]); PlotOut(2, oBear[0]);
+			PlotOut(3, gp != null ? gp.Stop : 0); PlotOut(4, gp != null ? gp.Target : 0);
+			PlotOut(5, v4TrBuy ? 1 : v4TrSell ? -1 : 0);
+			PlotOut(6, engulfFlags.TryGetValue(CurrentBar, out ef) ? (ef == 1 ? 1 : -1) : 0);
+			PlotOut(7, v4SqBuy ? 1 : v4SqSell ? -1 : 0);
+			PlotOut(8, sVolUp[0] ? 1 : sVolDn[0] ? -1 : 0);
+			PlotOut(9, zOutSig); PlotOut(10, zOutTrap); PlotOut(11, zOutDelta);
+			PlotOut(12, oRiz[0]); PlotOut(13, rizActive ? rizTarget : 0); PlotOut(14, rizRevOut);
+			PlotOut(15, sUN[0]); PlotOut(16, sUA[0]); PlotOut(17, sLN[0]); PlotOut(18, sLA[0]);
+			PlotOut(19, sUpperBB[0]); PlotOut(20, sLowerBB[0]);
+			sRizSetupC[0] = rizSetupOut;
+		}
+
+		#region Z-Score Re-Entry (z4.1)
+		// Port of the Sierra "Z-Score Re-Entry" module (ZScoreCh-3.0): an arrow on the bar whose close crosses back INSIDE a rolling
+		// z-score band (adaptive percentile blend, never drawn), plus two optional gate markers (trapped aggressor, delta) that need
+		// per-bar bid/ask aggressor volume, i.e. NinjaTrader volumetric bars (Order Flow+).
+		private const double zPctUpper = 95.0, zPctLower = 5.0, zMinBandZ = 0.5, zFallbackZ = 2.0;
+		private const double zTrappedX = 1.15, zDeltaC = 0.10;
+		private const int zTrappedBaseline = 200, zExcursionCap = 30;
+		private readonly List<double> zZ = new List<double>(), zUpper = new List<double>(), zLower = new List<double>(), zClose = new List<double>(),
+			zBid = new List<double>(), zAsk = new List<double>(), zVol = new List<double>();
+		private readonly List<bool> zFlTrUp = new List<bool>(), zFlTrDn = new List<bool>(), zFlDlUp = new List<bool>(), zFlDlDn = new List<bool>();
+		private NinjaTrader.NinjaScript.BarsTypes.VolumetricBarsType zVolBars;
+		private static readonly Color zTrapUpCol = Color.FromRgb(143, 188, 143), zTrapDnCol = Color.FromRgb(205, 92, 92);
+
+		private void ZReset()
+		{
+			zZ.Clear(); zUpper.Clear(); zLower.Clear(); zClose.Clear(); zBid.Clear(); zAsk.Clear(); zVol.Clear();
+			zFlTrUp.Clear(); zFlTrDn.Clear(); zFlDlUp.Clear(); zFlDlDn.Clear();
+		}
+
+		private static void ZTrim<T>(List<T> l, int n) { if (l.Count > n) l.RemoveRange(n, l.Count - n); }
+
+		private void ZScoreStep()
+		{
+			int i = CurrentBar;
+			zOutSig = zOutTrap = zOutDelta = 0;
+			ZTrim(zZ, i); ZTrim(zUpper, i); ZTrim(zLower, i); ZTrim(zClose, i); ZTrim(zBid, i); ZTrim(zAsk, i); ZTrim(zVol, i);
+			ZTrim(zFlTrUp, i); ZTrim(zFlTrDn, i); ZTrim(zFlDlUp, i); ZTrim(zFlDlDn, i);
+
+			double bid = 0, ask = 0;
+			if (ShowZScore && zVolBars != null)
+			{
+				try { var v = zVolBars.Volumes[i]; ask = v.TotalBuyingVolume; bid = v.TotalSellingVolume; } catch { }
+			}
+			zClose.Add(Close[0]); zBid.Add(bid); zAsk.Add(ask); zVol.Add(Volume[0]);
+			zFlTrUp.Add(false); zFlTrDn.Add(false); zFlDlUp.Add(false); zFlDlDn.Add(false);
+			if (!ShowZScore) { zZ.Add(0); zUpper.Add(0); zLower.Add(0); return; }
+
+			// rolling mean / stdev (n-1) of the close, z-score of the close against it
+			int w = ZWindow; bool haveRoll = i >= w - 1;
+			double mean = 0, disp = 0;
+			if (haveRoll)
+			{
+				double sum = 0; for (int k = 0; k < w; k++) sum += zClose[i - k];
+				mean = sum / w;
+				double ss = 0; for (int k = 0; k < w; k++) { double d = zClose[i - k] - mean; ss += d * d; }
+				disp = Math.Sqrt(w > 1 ? ss / (w - 1) : 0.0);
+			}
+			zZ.Add(haveRoll && disp > 1e-12 ? (zClose[i] - mean) / disp : 0.0);
+
+			// adaptive percentile blend (periods with a positive weight only)
+			int[] periods = { ZPeriodShort, ZPeriodMedium, ZPeriodLong };
+			double[] weights = { ZWeightShort, ZWeightMedium, ZWeightLong };
+			int longest = 0;
+			for (int n = 0; n < 3; n++) if (weights[n] > 0) longest = Math.Max(longest, periods[n]);
+			double wSum = 0, upW = 0, dnW = 0;
+			for (int n = 0; n < 3; n++)
+			{
+				double up, dn;
+				if (weights[n] > 0 && ZPercentilePair(i, periods[n], out up, out dn)) { upW += up * weights[n]; dnW += dn * weights[n]; wSum += weights[n]; }
+			}
+			bool adaptive = wSum > 0;
+			double zUpSel = adaptive ? upW / wSum : zFallbackZ, zDnSel = adaptive ? dnW / wSum : -zFallbackZ;
+			double zUp = Math.Max(zUpSel, zMinBandZ), zDn = Math.Min(zDnSel, -zMinBandZ);
+			zUpper.Add(mean + zUp * disp); zLower.Add(mean + zDn * disp);   // both 0 until the rolling window is full
+
+			int zFirst = longest > 0 ? Math.Max(w, longest) - 1 : w - 1;
+			bool prevValid = i >= 1 && i - 1 >= zFirst;
+			if (!prevValid) return;
+			double c = zClose[i], c1 = zClose[i - 1];
+			bool reUp = c > zLower[i] && c1 <= zLower[i - 1];      // Pine crossover(close, lower band)
+			bool reDn = c < zUpper[i] && c1 >= zUpper[i - 1];      // Pine crossunder(close, upper band)
+			if (!reUp && !reDn) return;
+
+			bool trapped, delta;
+			ZGate(i, reUp, zFirst, out trapped, out delta);   // computes the side that re-entered (reUp or reDn)
+
+			bool buy = reUp;
+			int sg = buy ? 1 : -1; zOutSig = sg; zOutTrap = trapped ? sg : 0; zOutDelta = delta ? sg : 0;
+			Marker am = AddMarker(i, buy, buy ? "▲" : "▼", buy ? gBuyCol : gSellCol, 12, MKind.Glyph,
+				"Z-SCORE RE-ENTRY (" + (buy ? "up" : "down") + ")\nClose came back " + (buy ? "up through the lower" : "down through the upper") + " rolling z-score band"
+				+ (trapped ? "\nTrapped aggressor: yes" : "") + (delta ? "\nDelta confirmation: yes" : ""), Colors.White, false);
+			am.Price = buy ? Low[0] - ZArrowOffsetTicks * TickSize : High[0] + ZArrowOffsetTicks * TickSize;
+			if (trapped)
+			{
+				Marker tm = AddMarker(i, buy, "◆", buy ? zTrapUpCol : zTrapDnCol, 9, MKind.Glyph,
+					"Z TRAPPED AGGRESSOR\nThe excursion outside the band carried >= " + zTrappedX.ToString("0.00", CultureInfo.InvariantCulture) + "x its usual " + (buy ? "selling" : "buying") + " volume (vs the preceding " + zTrappedBaseline + " bars)", Colors.White, false);
+				tm.Price = buy ? Low[0] - ZTrappedOffsetTicks * TickSize : High[0] + ZTrappedOffsetTicks * TickSize;
+			}
+			if (delta)
+			{
+				Marker dm = AddMarker(i, buy, "●", buy ? zTrapUpCol : zTrapDnCol, 7, MKind.Glyph,
+					"Z DELTA CONFIRMATION\nRe-entry bar's ask-bid delta / volume is at least " + zDeltaC.ToString("0.00", CultureInfo.InvariantCulture) + " in the arrow's direction", Colors.White, false);
+				dm.Price = buy ? Low[0] - ZDeltaOffsetTicks * TickSize : High[0] + ZDeltaOffsetTicks * TickSize;
+			}
+			if (EnableAlerts && State == State.Realtime && DirOn(ZAlertDir, buy))
+				Fire("TOM_Z" + (buy ? "U" : "D") + "_" + i, Instr(), "Z re-entry " + (buy ? "up" : "down") + (trapped ? ", trapped" : "") + (delta ? ", delta" : ""), Px(Close[0]), SndZ);
+		}
+
+		// 5th / 95th percentile (linear interpolation) of the z array over the `period` bars ending at idx.
+		private bool ZPercentilePair(int idx, int period, out double upper, out double lower)
+		{
+			upper = lower = 0;
+			if (period <= 0 || idx < period - 1) return false;
+			var buf = new double[period];
+			for (int k = 0; k < period; k++) buf[k] = zZ[idx - period + 1 + k];
+			Array.Sort(buf);
+			Func<double, double> interp = pct =>
+			{
+				double r = pct / 100.0 * (period - 1);
+				int lo = (int)Math.Floor(r), hi = (int)Math.Ceiling(r);
+				if (lo < 0) lo = 0; if (hi > period - 1) hi = period - 1;
+				return buf[lo] + (buf[hi] - buf[lo]) * (r - lo);
+			};
+			upper = interp(zPctUpper); lower = interp(zPctLower);
+			return true;
+		}
+
+		private bool ZHasFlow(int j) { return !(zVol[j] > 0 && zBid[j] + zAsk[j] <= 0); }
+
+		private bool ZMeanUsable(List<double> arr, int endIdx, int n, out double mean)
+		{
+			mean = 0;
+			if (n <= 0 || endIdx < n - 1) return false;
+			double sum = 0; int used = 0;
+			for (int k = 0; k < n; k++) { int j = endIdx - k; if (!ZHasFlow(j)) continue; sum += arr[j]; used++; }
+			if (used * 2 < n) return false;
+			mean = sum / used; return true;
+		}
+
+		private int ZExcursion(int idx, int minIdx, bool below)
+		{
+			int len = 0;
+			for (int j = idx - 1; j >= minIdx && len < zExcursionCap; j--)
+			{
+				double band = below ? zLower[j] : zUpper[j];
+				if (band == 0.0) break;
+				double px = zClose[j];
+				if (!(below ? px < band : px > band)) break;
+				len++;
+			}
+			return len;
+		}
+
+		private static bool ZInCooldown(List<bool> flags, int bar, int cooldown)
+		{
+			for (int j = Math.Max(0, bar - cooldown + 1); j <= bar - 1; j++) if (flags[j]) return true;
+			return false;
+		}
+
+		// Trapped-aggressor and delta gates for the re-entry on bar i (up = the lower-band re-entry, otherwise the upper-band one).
+		private void ZGate(int i, bool up, int minIdx, out bool trapped, out bool delta)
+		{
+			trapped = false; delta = false;
+			if (zVolBars == null) return;
+			if (ZShowTrapped)
+			{
+				int exc = ZExcursion(i, minIdx, up);
+				double baseMean;
+				if (exc > 0 && ZMeanUsable(up ? zBid : zAsk, i - 1, zTrappedBaseline, out baseMean) && baseMean > 0)
+				{
+					List<double> side = up ? zBid : zAsk;
+					double s = 0; int used = 0;
+					for (int j = i - exc; j <= i - 1; j++) { if (!ZHasFlow(j)) continue; s += side[j]; used++; }
+					if (used > 0) trapped = s / (used * baseMean) >= zTrappedX;
+				}
+			}
+			if (ZShowDelta && zVol[i] > 0 && zBid[i] + zAsk[i] > 0)
+			{
+				double dn = (zAsk[i] - zBid[i]) / zVol[i];
+				delta = up ? dn >= zDeltaC : dn <= -zDeltaC;
+			}
+			List<bool> trFl = up ? zFlTrUp : zFlTrDn, dlFl = up ? zFlDlUp : zFlDlDn;
+			if (trapped && ZInCooldown(trFl, i, ZMarkerCooldown)) trapped = false;
+			if (delta && ZInCooldown(dlFl, i, ZMarkerCooldown)) delta = false;
+			if (trapped) trFl[i] = true;
+			if (delta) dlFl[i] = true;
+		}
+		#endregion
 
 		private void Fire(string tag, string instr, string what, string price, string soundFile)
 		{
@@ -482,18 +683,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		{
 			return d == ADITRADYTOMDirection.Both || (d == ADITRADYTOMDirection.BuysOnly && buy) || (d == ADITRADYTOMDirection.SellsOnly && !buy);
 		}
-		private DateTime BarOpenTime()
-		{
-			DateTime t = Time[0];
-			switch (BarsPeriod.BarsPeriodType)
-			{
-				case BarsPeriodType.Minute: return t.AddMinutes(-BarsPeriod.Value);
-				case BarsPeriodType.Second: return t.AddSeconds(-BarsPeriod.Value);
-				default: return t;
-			}
-		}
-
-		// Bollinger z-score of the close / relative volume at `ago` bars back (population std dev, like Pine)
+// Bollinger z-score of the close / relative volume at `ago` bars back (population std dev, like Pine)
 		private bool ZAgo(int ago, int len, out double z)
 		{
 			z = 0;
@@ -741,8 +931,6 @@ namespace NinjaTrader.NinjaScript.Indicators
 				}
 			}
 			v4TrBuy = trBuy; v4TrSell = trSell;
-			oTramp[0] = trBuy ? 1 : trSell ? -1 : 0;
-			oSqueeze[0] = v4SqBuy ? 1 : v4SqSell ? -1 : 0;
 
 			// ---- engulfing candle at the band
 			bool enBuy = false, enSell = false;
@@ -771,7 +959,6 @@ namespace NinjaTrader.NinjaScript.Indicators
 						enBuy = classicBull && (anywhere || bandBull);
 						enSell = classicBear && (anywhere || bandBear);
 					}
-					oEngulf[0] = enBuy ? 1 : enSell ? -1 : 0;
 					if (enBuy) engulfFlags[cb] = 1;
 					if (enSell) engulfFlags[cb] = 2;
 				}
@@ -907,7 +1094,6 @@ namespace NinjaTrader.NinjaScript.Indicators
 				if (double.IsNaN(rsiM) || rsiM > VolRsiOS) up = false;
 			}
 			sVolUp[0] = up; sVolDn[0] = dn;
-			oVol[0] = up ? 1 : dn ? -1 : 0;
 
 			if (up) AddVolMarker(true, up1, up2, up3, up4, rsiM);
 			if (dn) AddVolMarker(false, dn1, dn2, dn3, dn4, rsiM);
@@ -925,7 +1111,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 			}
 			string pats = (p1 ? "#1 " : "") + (p2 ? "#2 " : "") + (p3 ? "#3 " : "") + (p4 ? "#4 " : "");
 			string tip = "REVERSAL VOLUME PATTERN (" + (isBuy ? "buy" : "sell") + ")\nPattern " + pats.Trim()
-				+ "\n#1 small, larger, small   #2 small, larger, even larger, small\n#3 four same-colour bars then a bigger opposite bar   #4 pivot + long wick"
+				+ "\n#1 small, larger, small   #2 four red bars, volume rising over the first three, then a small green bar (mirror for sells)\n#3 four same-colour bars then a bigger opposite bar   #4 pivot + long wick"
 				+ "\nRSI " + F0(rsiM) + (VolRsiFilter ? "  (RSI filter on)" : "");
 			Marker vm = AddMarker(CurrentBar, isBuy, "\u25A0", col, 8, MKind.Glyph, tip, Colors.White, false);
 			vm.Price = isBuy ? Low[0] - VolOffsetTicks * TickSize : High[0] + VolOffsetTicks * TickSize;
@@ -960,12 +1146,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 			return 0;
 		}
 
-		private string RizBreakText(double wae)
-		{
-			DateTime bt = BarOpenTime();
-			string w = double.IsNaN(wae) ? "+0" : (Math.Abs(wae) >= 1 ? wae.ToString("+0;-0;+0", CultureInfo.InvariantCulture) : wae.ToString("+0.00;-0.00;+0.00", CultureInfo.InvariantCulture));
-			return " Broken " + bt.Hour + ":" + bt.Minute.ToString("00") + " / " + w + " / " + Volume[0].ToString("0", CultureInfo.InvariantCulture) + " ";
-		}
+		private string RizBreakText() { return " Broken "; }
 
 		private void RizOnTouch(RizLevel lv, bool live)
 		{
@@ -989,10 +1170,10 @@ namespace NinjaTrader.NinjaScript.Indicators
 			if (rizRetired.Count > 300) rizRetired.RemoveAt(0);
 		}
 
-		private void RizzyStep(double wae)
+		private void RizzyStep()
 		{
 			int cb = CurrentBar;
-			oRiz[0] = 0;
+			oRiz[0] = 0; rizRevOut = 0; rizSetupOut = 0;
 			if (!ShowRizzy) return;
 			int S = RizPivotStrength;
 			if (cb < 2 * S) return;
@@ -1038,7 +1219,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 					{
 						lv.BrokenAt = cb;
 						if (lv.FrozenEnd >= 0 && lv.FrozenEnd < cb) lv.FrozenEnd = cb;
-						lv.BreakTxt = RizBreakText(wae);
+						lv.BreakTxt = RizBreakText();
 					}
 				}
 				if (RizReversals)
@@ -1047,9 +1228,9 @@ namespace NinjaTrader.NinjaScript.Indicators
 					if (rr > 0) revUp = true; else if (rr < 0) revDn = true;
 				}
 			}
-			oRizRev[0] = revUp ? 1 : revDn ? -1 : 0;
 			if (revUp) { Marker rm = AddMarker(cb, true, "▲", cRizRev, 12, MKind.Glyph, "LITTLE RIZZY — target level touched from above, closed back above (reversal up)", Colors.White, false); rm.Price = Low[0] - RizRevOffsetTicks * TickSize; }
 			if (revDn) { Marker rm = AddMarker(cb, false, "▼", cRizRev, 12, MKind.Glyph, "LITTLE RIZZY — target level touched from below, closed back below (reversal down)", Colors.White, false); rm.Price = High[0] + RizRevOffsetTicks * TickSize; }
+			rizRevOut = revUp ? 1 : revDn ? -1 : 0;
 			if ((revUp || revDn) && alerts)
 				Fire("TOM_RizRev" + cb, Instr(), revUp ? "Little Rizzy: target level touched, price reversed up" : "Little Rizzy: target level touched, price reversed down", Px(c), SndRizzy);
 
@@ -1121,7 +1302,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 					rizWatched.RemoveAt(rizWatched.Count - 1);
 					RizRetire(old);
 				}
-				oRizSetup[0] = dir;
+				rizSetupOut = dir;
 				rizActive = true; rizDir = dir; rizA1 = a1; rizA1V = a1v; rizA2 = a2; rizA2V = a2v; rizSlope = slope; rizTarget = target;
 				if (alerts) Fire("TOM_RizSetup" + cb, Instr(), "Little Rizzy: " + (dir < 0 ? "bearish" : "bullish") + " setup, target " + Px(target), Px(c), SndRizzy);
 				break;      // one new setup per bar
@@ -1925,7 +2106,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		public bool ShowVolPatterns { get; set; }
 		[Display(Name = "Pattern 1: small, larger, small", Order = 2, GroupName = "04. Reversal Volume Patterns")]
 		public bool VolP1 { get; set; }
-		[Display(Name = "Pattern 2: small, larger, even larger, small", Order = 3, GroupName = "04. Reversal Volume Patterns")]
+		[Display(Name = "Pattern 2: 4 red bars, volume rising x3, small green bar", Order = 3, GroupName = "04. Reversal Volume Patterns")]
 		public bool VolP2 { get; set; }
 		[Display(Name = "Pattern 3: 4 same-color bars, bigger opposite bar", Order = 4, GroupName = "04. Reversal Volume Patterns")]
 		public bool VolP3 { get; set; }
@@ -1944,6 +2125,52 @@ namespace NinjaTrader.NinjaScript.Indicators
 		public int VolOffsetTicks { get; set; }
 		[Display(Name = "Color arrows by pattern", Description = "#1 fuchsia, #2 purple, #3 blue, #4 yellow.", Order = 9, GroupName = "04. Reversal Volume Patterns")]
 		public bool VolColorByPattern { get; set; }
+
+		// ---- 09. Z-Score Re-Entry (z4.1) ----
+		[Display(Name = "Show Z-score re-entry arrows", Description = "Arrow when the close comes back inside a rolling z-score band. Trapped / delta markers need volumetric bars (Order Flow+).", Order = 1, GroupName = "09. Z-Score Re-Entry")]
+		public bool ShowZScore { get; set; }
+		[Range(10, 500)]
+		[Display(Name = "Rolling window", Order = 2, GroupName = "09. Z-Score Re-Entry")]
+		public int ZWindow { get; set; }
+		[Range(10, 2000)]
+		[Display(Name = "Blend period short", Order = 3, GroupName = "09. Z-Score Re-Entry")]
+		public int ZPeriodShort { get; set; }
+		[Range(10, 2000)]
+		[Display(Name = "Blend period medium", Order = 4, GroupName = "09. Z-Score Re-Entry")]
+		public int ZPeriodMedium { get; set; }
+		[Range(10, 2000)]
+		[Display(Name = "Blend period long", Order = 5, GroupName = "09. Z-Score Re-Entry")]
+		public int ZPeriodLong { get; set; }
+		[Range(0.0, 100.0)]
+		[Display(Name = "Blend weight short", Order = 6, GroupName = "09. Z-Score Re-Entry")]
+		public double ZWeightShort { get; set; }
+		[Range(0.0, 100.0)]
+		[Display(Name = "Blend weight medium", Order = 7, GroupName = "09. Z-Score Re-Entry")]
+		public double ZWeightMedium { get; set; }
+		[Range(0.0, 100.0)]
+		[Display(Name = "Blend weight long", Order = 8, GroupName = "09. Z-Score Re-Entry")]
+		public double ZWeightLong { get; set; }
+		[Range(0, 10000)]
+		[Display(Name = "Re-entry arrow offset (ticks)", Order = 9, GroupName = "09. Z-Score Re-Entry")]
+		public int ZArrowOffsetTicks { get; set; }
+		[Display(Name = "Show trapped marker (diamond)", Description = "Needs volumetric bars (bid/ask volume).", Order = 10, GroupName = "09. Z-Score Re-Entry")]
+		public bool ZShowTrapped { get; set; }
+		[Range(0, 10000)]
+		[Display(Name = "Trapped marker offset (ticks)", Order = 11, GroupName = "09. Z-Score Re-Entry")]
+		public int ZTrappedOffsetTicks { get; set; }
+		[Display(Name = "Show delta marker (dot)", Description = "Needs volumetric bars (bid/ask volume).", Order = 12, GroupName = "09. Z-Score Re-Entry")]
+		public bool ZShowDelta { get; set; }
+		[Range(0, 10000)]
+		[Display(Name = "Delta marker offset (ticks)", Order = 13, GroupName = "09. Z-Score Re-Entry")]
+		public int ZDeltaOffsetTicks { get; set; }
+		[Range(0, 500)]
+		[Display(Name = "Marker cooldown (bars, 0 = off)", Description = "A trapped / delta marker is dropped when the same marker was kept within this many bars.", Order = 14, GroupName = "09. Z-Score Re-Entry")]
+		public int ZMarkerCooldown { get; set; }
+		[Display(Name = "Alert: re-entry arrow", Description = "Needs \"Enable alerts\".", Order = 15, GroupName = "09. Z-Score Re-Entry")]
+		public ADITRADYTOMDirection ZAlertDir { get; set; }
+		[Display(Name = "Sound: Z re-entry", Order = 16, GroupName = "09. Z-Score Re-Entry")]
+		[TypeConverter(typeof(ADITRADYTOMSoundConverter))]
+		public string SndZ { get; set; }
 
 		// ---- 08. Alert Settings (Grail / Rizzy)  — all need "Enable alerts" in group 10 ----
 		[Display(Name = "Grail: signal arrow appears", Order = 1, GroupName = "08. Alert Settings")]
@@ -2061,19 +2288,37 @@ namespace NinjaTrader.NinjaScript.Indicators
 
 		// ---- outputs for strategies / Market Analyzer ----
 		/// <summary>Reversal signal: +score for a buy (3-4 by default), -score for a sell, 0 none</summary>
-		[Browsable(false), XmlIgnore] public Series<double> GrailSignal { get { Update(); return oGrail; } }
+		[Browsable(false), XmlIgnore] public Series<double> GrailSignal { get { Update(); return Values[0]; } }
 		/// <summary>Bull score 0-4 on every qualifying lowest-low bar (the Sierra "Bull Score" subgraph)</summary>
-		[Browsable(false), XmlIgnore] public Series<double> BullScore { get { Update(); return oBull; } }
+		[Browsable(false), XmlIgnore] public Series<double> BullScore { get { Update(); return Values[1]; } }
 		/// <summary>Bear score 0-4 on every qualifying highest-high bar (the Sierra "Bear Score" subgraph)</summary>
-		[Browsable(false), XmlIgnore] public Series<double> BearScore { get { Update(); return oBear; } }
+		[Browsable(false), XmlIgnore] public Series<double> BearScore { get { Update(); return Values[2]; } }
 		/// <summary>Little Rizzy: +1 active bullish setup, -1 active bearish setup, 0 none</summary>
-		[Browsable(false), XmlIgnore] public Series<double> RizzyState { get { Update(); return oRiz; } }
-		[Browsable(false), XmlIgnore] public Series<double> TrampolineSignal { get { Update(); return oTramp; } }
-		[Browsable(false), XmlIgnore] public Series<double> EngulfSignal { get { Update(); return oEngulf; } }
-		[Browsable(false), XmlIgnore] public Series<double> SqueezeSignal { get { Update(); return oSqueeze; } }
-		[Browsable(false), XmlIgnore] public Series<double> VolPatternSignal { get { Update(); return oVol; } }
-		[Browsable(false), XmlIgnore] public Series<double> RizzyReversalSignal { get { Update(); return oRizRev; } }
-		[Browsable(false), XmlIgnore] public Series<double> RizzySetupSignal { get { Update(); return oRizSetup; } }
+		[Browsable(false), XmlIgnore] public Series<double> RizzyState { get { Update(); return Values[12]; } }
+		[Browsable(false), XmlIgnore] public Series<double> GrailStop { get { Update(); return Values[3]; } }
+		[Browsable(false), XmlIgnore] public Series<double> GrailTarget { get { Update(); return Values[4]; } }
+		[Browsable(false), XmlIgnore] public Series<double> Trampoline { get { Update(); return Values[5]; } }
+		[Browsable(false), XmlIgnore] public Series<double> Engulfing { get { Update(); return Values[6]; } }
+		[Browsable(false), XmlIgnore] public Series<double> Squeeze { get { Update(); return Values[7]; } }
+		[Browsable(false), XmlIgnore] public Series<double> VolPattern { get { Update(); return Values[8]; } }
+		[Browsable(false), XmlIgnore] public Series<double> ZReEntry { get { Update(); return Values[9]; } }
+		[Browsable(false), XmlIgnore] public Series<double> ZTrapped { get { Update(); return Values[10]; } }
+		[Browsable(false), XmlIgnore] public Series<double> ZDelta { get { Update(); return Values[11]; } }
+		[Browsable(false), XmlIgnore] public Series<double> RizzyTarget { get { Update(); return Values[13]; } }
+		[Browsable(false), XmlIgnore] public Series<double> RizzyReversal { get { Update(); return Values[14]; } }
+		[Browsable(false), XmlIgnore] public Series<double> CloudUpperNear { get { Update(); return Values[15]; } }
+		[Browsable(false), XmlIgnore] public Series<double> CloudUpperAvg { get { Update(); return Values[16]; } }
+		[Browsable(false), XmlIgnore] public Series<double> CloudLowerNear { get { Update(); return Values[17]; } }
+		[Browsable(false), XmlIgnore] public Series<double> CloudLowerAvg { get { Update(); return Values[18]; } }
+		[Browsable(false), XmlIgnore] public Series<double> BBUpper { get { Update(); return Values[19]; } }
+		[Browsable(false), XmlIgnore] public Series<double> BBLower { get { Update(); return Values[20]; } }
+		// Compatibility names used by TOMGrailTester / TOMJournal (Lab build on top of z4.1)
+		[Browsable(false), XmlIgnore] public Series<double> TrampolineSignal { get { Update(); return Values[5]; } }
+		[Browsable(false), XmlIgnore] public Series<double> EngulfSignal { get { Update(); return Values[6]; } }
+		[Browsable(false), XmlIgnore] public Series<double> SqueezeSignal { get { Update(); return Values[7]; } }
+		[Browsable(false), XmlIgnore] public Series<double> VolPatternSignal { get { Update(); return Values[8]; } }
+		[Browsable(false), XmlIgnore] public Series<double> RizzyReversalSignal { get { Update(); return Values[14]; } }
+		[Browsable(false), XmlIgnore] public Series<double> RizzySetupSignal { get { Update(); return sRizSetupC; } }
 		#endregion
 	}
 }
