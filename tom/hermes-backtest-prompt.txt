@@ -1,15 +1,15 @@
 Task (READ-ONLY diagnosis, do not change anything, do not restart or close NinjaTrader, do not touch running trading):
-NinjaTrader 8 (8.1.8.4) on this PC: Strategy Analyzer backtests fail with the assertion "account 'Backtest' missing"
-(NinjaTrader.NinjaScript.StrategyBase.RunBacktest). NT was started via the welcome screen in "Simulation" mode; the Accounts tab shows only
+NinjaTrader 8 (8.1.8.4) on this PC: Strategy Analyzer backtests fail with the assertion 'account 'Backtest' missing'
+(NinjaTrader.NinjaScript.StrategyBase.RunBacktest). NT was started via the welcome screen in 'Simulation' mode; the Accounts tab shows only
 DEMO1689960 (Simulation connection) - no Sim101, Playback101 or Backtest. Earlier (13.12.2026) Playback101 existed and Market Replay worked.
-A newer Nemesis profile (Nemesis_Full_Setup_Fixed, NinjaTrader 8 folder from another user "renek") may have been copied over Documents\NinjaTrader 8.
+A newer Nemesis profile (Nemesis_Full_Setup_Fixed, NinjaTrader 8 folder from another user 'renek') may have been copied over Documents\NinjaTrader 8.
 
 Please find out why the Backtest account is missing and propose the safest fix. Steps:
 1. Copy C:\Users\jiris\Documents\NinjaTrader 8\db\NinjaTrader.sqlite (and any -wal/-shm) to %TEMP%\nt-db-check\ and open ONLY the copy with python sqlite3.
-   List the tables; dump the accounts table(s) (names, connection/provider ids, flags). Is there a "Backtest" / "Sim101" / "Playback101" row?
+   List the tables; dump the accounts table(s) (names, connection/provider ids, flags). Is there a 'Backtest' / 'Sim101' / 'Playback101' row?
 2. Look for backups of the profile/db (e.g. Documents\NinjaTrader 8*.bak, NinjaTrader 8 backup folders, *.sqlite elsewhere under C:\Users\jiris) and compare their accounts tables.
-3. Check Documents\NinjaTrader 8\log and trace files (newest) for "Backtest", "Sim101", "account", "database" errors around NT start.
+3. Check Documents\NinjaTrader 8\log and trace files (newest) for 'Backtest', 'Sim101', 'account', 'database' errors around NT start.
 4. Check Documents\NinjaTrader 8\Config.xml (or similar) for anything about simulation mode / accounts.
-5. Write the findings and a recommended fix (e.g. restart NT in "Live Trading" mode, Tools > Database Management > Reset DB, or restore the db from backup) with pros/cons and what data each option would lose,
+5. Write the findings and a recommended fix (e.g. restart NT in 'Live Trading' mode, Tools > Database Management > Reset DB, or restore the db from backup) with pros/cons and what data each option would lose,
    to C:\Users\jiris\Documents\hermes-reports\nt-backtest-account.md and print the summary.
-Also save what you learned as a skill (procedure for diagnosing NT8 "account Backtest missing").
+Also save what you learned as a skill (procedure for diagnosing NT8 'account Backtest missing').

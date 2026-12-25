@@ -2,4 +2,4 @@
 param([string]$PromptFile = 'hermes-backtest-prompt.txt')
 $p = Get-Content $PromptFile -Raw
 New-Item -ItemType Directory -Force (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'hermes-reports') | Out-Null
-hermes chat -q $p
+hermes -z $p
